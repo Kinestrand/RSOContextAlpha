@@ -7,7 +7,8 @@ set -eu
 
 RSO="${RSO:-rso-context}"
 AGENT="${AGENT:-demo-agent}"
-PY=$(command -v python3 || command -v python)
+PY=python3
+"$PY" -c "" 2>/dev/null || PY=python   # Windows may have a python3 stub that doesn't run
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/rso-demo.XXXXXX")
 PROJECT="$WORK/demo-project"
