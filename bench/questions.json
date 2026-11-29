@@ -1,0 +1,17 @@
+{
+  "schema": "rso-bench-questions/v1",
+  "edits": [
+    {"path": "DECISIONS.md", "old": "deliver the final film at 24 fps", "new": "deliver the final film at 25 fps"},
+    {"path": "DECISIONS.md", "old": "delivery resolution is 1920x1080", "new": "delivery resolution is 3840x2160"},
+    {"path": "export.toml", "old": "fps = 24", "new": "fps = 25"},
+    {"path": "export.toml", "old": "resolution = \"1920x1080\"", "new": "resolution = \"3840x2160\""}
+  ],
+  "questions": [
+    {"id": "fps", "query": "What frame rate is the final delivery?", "pattern": "deliver the final film at (\\d+) fps", "expected": "25", "changed": true},
+    {"id": "resolution", "query": "What is the delivery resolution?", "pattern": "delivery resolution is (\\d+x\\d+)", "expected": "3840x2160", "changed": true},
+    {"id": "renderer", "query": "Which renderer is used for final frames?", "pattern": "render final frames with (\\w+)", "expected": "Cycles", "changed": false},
+    {"id": "color_space", "query": "What is the working color space?", "pattern": "working color space is (\\w+)", "expected": "ACEScg", "changed": false},
+    {"id": "audio", "query": "What sample rate is the master audio?", "pattern": "master audio at (\\d+) kHz", "expected": "48", "changed": false},
+    {"id": "relight", "query": "Which sequence needs a second lighting pass?", "pattern": "sequence (HL_\\d+) needs a second lighting pass", "expected": "HL_030", "changed": false}
+  ]
+}

@@ -18,7 +18,7 @@ On September 5, 2026, Paul Griswold reported that RSO has been tested with Graft
 
 On the original Windows machine, `%USERPROFILE%\.local\RSOContextAlpha` is both the canonical checkout and the installed program. Edit and commit RSO here. Changes to runtime source in this folder affect the installed CLI immediately.
 
-On another machine, clone the repository (GitHub authorization is required while it is private):
+On another machine, clone the repository:
 
 ```text
 git clone https://github.com/Kinestrand/RSOContextAlpha.git

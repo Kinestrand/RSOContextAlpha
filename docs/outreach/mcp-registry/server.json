@@ -1,0 +1,20 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Kinestrand/rso-context",
+  "description": "Local evidence ledger for agents: cited project-file spans with observed or verified trust states.",
+  "repository": {
+    "url": "https://github.com/Kinestrand/RSOContextAlpha",
+    "source": "github"
+  },
+  "version": "0.11.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "rso-context",
+      "version": "0.11.0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
