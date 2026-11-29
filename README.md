@@ -19,12 +19,69 @@ For example, a project file might say, "Decision: export the preview at 24 fps."
 
 The files remain the source of truth. RSO doesn't learn from chat, call a model, use embeddings, or change model weights. It uses Python and local SQLite full-text search. Its command-line interface returns JSON; the optional browser viewer runs on localhost. An optional local stdio MCP adapter (`rso-context mcp`) uses the same CLI functions and ledger. It pins `mcp==2.2.0` in an isolated runtime and is not required for ordinary CLI use. See [INSTALL.md](INSTALL.md#optional-mcp-adapter).
 
+## Try it in two minutes
+
+You need Python 3.11+ and Git. The first line clones and installs; the rest
+register, ingest, query and validate a small bundled sample project
+([examples/demo-project](examples/demo-project)) using a throwaway copy and a
+throwaway ledger, so nothing touches your real index.
+
+```sh
+git clone https://github.com/Kinestrand/RSOContextAlpha.git && cd RSOContextAlpha && python3 -B install.py
+export PATH="$HOME/.local/bin:$PATH"
+export RSO_CONTEXT_HOME="$(mktemp -d)"
+DEMO="$(mktemp -d)/demo-project" && cp -R examples/demo-project "$DEMO"
+rso-context register --agent demo-agent --path "$DEMO"
+rso-context ingest --agent demo-agent --path "$DEMO"
+rso-context query "What frame rate is the final delivery?" --agent demo-agent --path "$DEMO"
+rso-context record-validation --text "Decision: deliver the final film at 24 fps." --path "$DEMO" --agent demo-agent --validator producer --result verified
+rso-context query "What frame rate is the final delivery?" --agent demo-agent --path "$DEMO"
+```
+
+On Windows PowerShell:
+
+```powershell
+git clone https://github.com/Kinestrand/RSOContextAlpha.git; cd RSOContextAlpha; python -B install.py
+$env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+$env:RSO_CONTEXT_HOME = Join-Path ([IO.Path]::GetTempPath()) "rso-ledger-$(New-Guid)"
+$demo = Join-Path ([IO.Path]::GetTempPath()) "rso-demo-$(New-Guid)"; Copy-Item -Recurse examples\demo-project $demo
+rso-context register --agent demo-agent --path $demo
+rso-context ingest --agent demo-agent --path $demo
+rso-context query "What frame rate is the final delivery?" --agent demo-agent --path $demo
+rso-context record-validation --text "Decision: deliver the final film at 24 fps." --path $demo --agent demo-agent --validator producer --result verified
+rso-context query "What frame rate is the final delivery?" --agent demo-agent --path $demo
+```
+
+Each command prints JSON. The first query returns the decision with its file,
+line range and hash, marked `observed`:
+
+```json
+"claims": [
+  {"display_text": "Decision: render final frames with Cycles.", "trust_state": "observed"},
+  {"display_text": "Decision: deliver the final film at 24 fps.", "trust_state": "observed"},
+  {"display_text": "Decision: the delivery resolution is 1920x1080.", "trust_state": "observed"}
+],
+"evidence": [{"relative_path": "DECISIONS.md", "line_start": 1, "line_end": 14, "stale": false, "...": "..."}]
+```
+
+After `record-validation`, the same query shows the 24 fps claim as
+`verified`, with the validator attached:
+
+```json
+"validations": [{"result": "verified", "validator": "producer", "...": "..."}]
+```
+
+Output trimmed; ids and hashes differ on every run.
+[`scripts/demo.sh`](scripts/demo.sh) and [`scripts/demo.ps1`](scripts/demo.ps1)
+run the same steps, then change the decision to 25 fps and re-ingest. The new
+sentence comes back `observed`: an approval belongs to the sentence that was
+approved, and an edit doesn't inherit it.
+
 ## Start here
 
 Download **RSOContextAlpha-0.11.0.zip** from the
 [0.11.0 release](https://github.com/Kinestrand/RSOContextAlpha/releases/tag/v0.11.0) and
-extract it. The release page includes a SHA-256 checksum. GitHub access is
-required while the repository is private. A release ZIP is tied to a version;
+extract it. The release page includes a SHA-256 checksum. A release ZIP is tied to a version;
 **Code > Download ZIP** downloads the selected branch's current source instead.
 
 **New to GitHub or command-line tools? Follow the [beginner quick-start](QUICKSTART.md).**
