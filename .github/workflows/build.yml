@@ -31,6 +31,12 @@ jobs:
         run: python -B -m rso_context mcp --install-runtime
       - name: Run regression tests
         run: python -B -m unittest discover -s tests -v
+      - name: Run quickstart demo and benchmark prototype
+        shell: bash
+        run: |
+          RSO="python -B -m rso_context" sh scripts/demo.sh > /dev/null
+          python -B bench/run_bench.py --self-test
+          python -B bench/run_bench.py --rso "python -B -m rso_context" > /dev/null
       - name: Build release ZIP
         if: matrix.python == '3.11'
         run: python -B build_release.py --output outputs/RSOContextAlpha-0.10.0.zip

@@ -115,6 +115,35 @@ MCP access and searchable context are separate. Reaching a folder through MCP do
 | Integrate through MCP | Run `rso-context mcp --setup --client all`, then call `rso_query` with the project folder; no startup call (`rso_use` only for a never-ingested folder) |
 | Inspect the ledger locally | Run the optional read-only localhost viewer with `admin` |
 
+## How RSO differs from agent memory tools
+
+RSO is narrower than the tools below. It doesn't write memories, summarize, or
+answer questions; it points agents at source lines and records who approved
+what. The others do more, and the table covers only these six properties.
+Each entry was checked against the linked docs on November 29, 2026.
+
+| | RSO | Markdown memory files (CLAUDE.md, AGENTS.md) | Cognee | Mem0 | Letta |
+| --- | --- | --- | --- | --- | --- |
+| Stores and retrieves without calling a model | Yes | Yes, they are plain files [1] | Ingest and retrieval yes; answers need a model [3] | No, adding memories calls a model [5] | No, agents write memory through the model; blocks can also be edited through the API [7] |
+| Runs on one machine with no cloud service | Yes | Yes | Yes with local models; uses OpenAI when a key is set [4] | Self-hosted option; defaults to OpenAI models [5] | Self-hosted server available [8] |
+| Source files stay the source of truth | Yes, the ledger stores pointers and hashes | Yes | No, keeps its own relational, vector and graph stores [4] | No, stores extracted memories [5] | No, memory blocks live in its database [7] |
+| Named validation before a claim counts as verified | Yes | No [2] | None documented | None documented | None documented |
+| Embeddings | None (SQLite full-text search) | None | Yes, by default [4] | Yes, by default [5] | [Unverified] |
+| License | Apache-2.0 | Not applicable | Apache-2.0 [3] | Apache-2.0 [6] | Apache-2.0 [8] |
+
+Sources:
+[1] [Claude Code memory docs](https://code.claude.com/docs/en/memory) ·
+[2] [agents.md](https://agents.md) ·
+[3] [Cognee repository](https://github.com/topoteretes/cognee) ·
+[4] [Cognee overview](https://docs.cognee.ai/core-concepts/overview) ·
+[5] [Mem0 repository](https://github.com/mem0ai/mem0) ·
+[6] [Mem0 license](https://github.com/mem0ai/mem0/blob/main/LICENSE) ·
+[7] [Letta memory guide](https://docs.letta.com/guides/agents/memory) ·
+[8] [Letta repository](https://github.com/letta-ai/letta)
+
+"None documented" means the linked docs describe no review or approval state;
+it doesn't rule out one elsewhere. Corrections are welcome as issues.
+
 ## What's new in 0.11.0
 
 - Smaller packets: the compact budget is 4 KB and the query limit 4, with
