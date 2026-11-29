@@ -6,7 +6,7 @@ Checked 2026-11-29. Read each list's contributing guide again right before openi
 
 Process: fork, edit README, open a PR. Entries are alphabetical inside a category. The likely category is Knowledge & Memory.
 
-Prerequisite: the list asks for a backlink to the server's Glama listing, noted in the PR description. RSO has no Glama listing yet. Create one first, or the PR will stall. [Unverified] whether the Glama listing can be created for a ZIP-only project.
+Prerequisite: the list asks for a backlink to the server's Glama listing, noted in the PR description. RSO has no Glama listing yet. Create one first, or the PR will stall. [Unverified] what Glama needs to create a listing; check its submission page.
 
 Legend used by the list: Python, local, Windows, macOS, Linux. Use the list's own icon set for these; copy the icons from neighboring entries.
 
@@ -32,6 +32,7 @@ What it is: a local SQLite/FTS5 ledger over a bounded project folder. Agents que
 What it does not do: no model calls, no embeddings, no cloud. Files stay the source of truth.
 
 Tools: rso_use, rso_query, rso_check, rso_expand, rso_explain, rso_resume, rso_validate.
+Install: pip install "rso-context[mcp]"
 License: Apache-2.0. Python 3.11+. Windows, macOS, Linux.
 Repo: https://github.com/Kinestrand/RSOContextAlpha
 Release: https://github.com/Kinestrand/RSOContextAlpha/releases/tag/v0.11.0
@@ -45,7 +46,7 @@ Process: PR adding one bullet to the matching file under docs/, or use the "Add 
 Entry line:
 
 ```
-- [RSO Context](https://github.com/Kinestrand/RSOContextAlpha): Local evidence ledger over a project folder; returns cited file spans marked observed, or verified after a named validation. Install: `python install.py` from a clone, then `rso-context mcp --setup --client all`.
+- [RSO Context](https://github.com/Kinestrand/RSOContextAlpha): Local evidence ledger over a project folder; returns cited file spans marked observed, or verified after a named validation. Install: `pip install "rso-context[mcp]"`, then `rso-context mcp --setup --client all`.
 ```
 
 PR title:
@@ -57,7 +58,7 @@ Add RSO Context to <category>
 PR body:
 
 ```
-Adds one entry: RSO Context, a local stdio MCP server (Python 3.11+, Apache-2.0) that returns cited project-file evidence with trust states. No model calls and no cloud. Tools: rso_use, rso_query, rso_check, rso_expand, rso_explain, rso_resume, rso_validate.
+Adds one entry: RSO Context, a local stdio MCP server (Python 3.11+, Apache-2.0) that returns cited project-file evidence with trust states. No model calls and no cloud. Install: `pip install "rso-context[mcp]"`. Tools: rso_use, rso_query, rso_check, rso_expand, rso_explain, rso_resume, rso_validate.
 Repo: https://github.com/Kinestrand/RSOContextAlpha
 ```
 
