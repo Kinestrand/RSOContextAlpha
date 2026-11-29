@@ -4,8 +4,9 @@ Drafts for Paul to review and send himself. Nothing here has been posted, submit
 
 | File | What it is |
 | --- | --- |
-| mcp-registry/server.json | Draft MCP Registry metadata (PyPI variant, placeholder package name) |
-| mcp-registry/NOTES.md | Exact publishing steps, and the blocker: no PyPI package or .mcpb bundle exists yet |
+| LAUNCH-CHECKLIST.md | Every launch step in order, with who does it and how to verify it |
+| mcp-registry/server.json | MCP Registry metadata pointing at the PyPI package `rso-context` |
+| mcp-registry/NOTES.md | Submit steps once the PyPI package is live |
 | awesome-lists.md | Entry lines and PR texts for two awesome-mcp-servers lists; notes on skipped lists |
 | show-hn.md | Show HN title, first comment, and likely questions with answers |
 | reddit.md | Separate posts for r/LocalLLaMA and r/ClaudeAI; subreddit rules are [Unverified] |

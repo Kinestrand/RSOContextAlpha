@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rso-context"
+dynamic = ["version"]
+description = "Local, model-free evidence ledger for agents: cited project-file spans with observed or verified trust states"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Paul Griswold" }]
+keywords = ["mcp", "agent-memory", "sqlite", "fts5", "provenance", "llm-tools", "evidence"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development",
+]
+# The CLI uses only the standard library.
+dependencies = []
+
+[project.optional-dependencies]
+# Same pin as requirements-mcp.txt and mcp_contract.SDK_REQUIREMENT.
+mcp = ["mcp==2.2.0"]
+
+[project.scripts]
+rso-context = "rso_context.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/Kinestrand/RSOContextAlpha"
+Source = "https://github.com/Kinestrand/RSOContextAlpha"
+Issues = "https://github.com/Kinestrand/RSOContextAlpha/issues"
+Changelog = "https://github.com/Kinestrand/RSOContextAlpha/blob/main/CHANGELOG.md"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = { attr = "rso_context.__version__" }
