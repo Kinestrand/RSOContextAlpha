@@ -23,7 +23,7 @@ The files remain the source of truth. RSO doesn't learn from chat, call a model,
 
 You need Python 3.11+ and Git. The first line clones and installs; the rest
 register, ingest, query and validate a small bundled sample project
-([examples/demo-project](examples/demo-project)) using a throwaway copy and a
+([examples/demo-project](https://github.com/Kinestrand/RSOContextAlpha/tree/main/examples/demo-project)) using a throwaway copy and a
 throwaway ledger, so nothing touches your real index.
 
 ```sh
@@ -72,7 +72,7 @@ After `record-validation`, the same query shows the 24 fps claim as
 ```
 
 Output trimmed; ids and hashes differ on every run.
-[`scripts/demo.sh`](scripts/demo.sh) and [`scripts/demo.ps1`](scripts/demo.ps1)
+[`scripts/demo.sh`](https://github.com/Kinestrand/RSOContextAlpha/blob/main/scripts/demo.sh) and [`scripts/demo.ps1`](https://github.com/Kinestrand/RSOContextAlpha/blob/main/scripts/demo.ps1)
 run the same steps, then change the decision to 25 fps and re-ingest. The new
 sentence comes back `observed`: an approval belongs to the sentence that was
 approved, and an edit doesn't inherit it.
