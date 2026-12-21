@@ -201,9 +201,12 @@ def pending_validations(
     agent: str | None = None,
     path: str | Path | None = None,
     project_id: str | None = None,
+    all_projects: bool = False,
 ) -> dict[str, object]:
     del agent
     database.initialize()
+    if all_projects and path is None and project_id is None:
+        return _pending_all_projects(database)
     project = resolve_existing_project(database, path=path, project_id=project_id)
     project_id_value = str(project["id"])
     with database.connect() as connection:
@@ -231,6 +234,53 @@ def pending_validations(
     }
 
 
+def _pending_all_projects(database: Database, per_project: int = 20) -> dict[str, object]:
+    with database.connect() as connection:
+        projects = connection.execute(
+            "SELECT id, display_name FROM projects ORDER BY display_name, id"
+        ).fetchall()
+        summaries = []
+        total_proposed = 0
+        total_unvalidated = 0
+        for project in projects:
+            pid = str(project["id"])
+            counts = connection.execute(
+                """
+                SELECT
+                  SUM(CASE WHEN c.trust_state='proposed' THEN 1 ELSE 0 END) AS proposed,
+                  SUM(CASE WHEN c.trust_state='observed' AND NOT EXISTS
+                    (SELECT 1 FROM validations v WHERE v.claim_id=c.id) THEN 1 ELSE 0 END) AS unvalidated
+                FROM claims c WHERE c.project_id=?
+                """,
+                (pid,),
+            ).fetchone()
+            proposed = int(counts["proposed"] or 0)
+            unvalidated = int(counts["unvalidated"] or 0)
+            if not proposed:
+                continue
+            rows = connection.execute(
+                "SELECT c.id, c.display_text, c.trust_state, c.created_by, c.updated_at FROM claims c "
+                "WHERE c.project_id=? AND c.trust_state='proposed' ORDER BY c.updated_at DESC, c.id DESC LIMIT ?",
+                (pid, per_project),
+            ).fetchall()
+            total_proposed += proposed
+            total_unvalidated += unvalidated
+            summaries.append({
+                "project_id": pid,
+                "project_name": project["display_name"],
+                "proposed": proposed,
+                "unvalidated_observed": unvalidated,
+                "claims": [dict(row) for row in rows],
+            })
+    return {
+        "schema": "rso-pending-validations/v1",
+        "scope": "all_projects",
+        "projects": summaries,
+        "totals": {"proposed": total_proposed, "projects_with_proposed": len(summaries)},
+        "note": "Proposed claims wait for a named validation. Pass --path to list one project, including unvalidated observed claims.",
+    }
+
+
 def agent_inbox(
     database: Database,
     *,
@@ -238,6 +288,7 @@ def agent_inbox(
     project_id: str | None = None,
     topic: str | None = None,
     limit: int = 50,
+    all_projects: bool = False,
 ) -> dict[str, object]:
     """Return open RSO coordination cards without unrelated pending claims."""
     database.initialize()
@@ -246,6 +297,28 @@ def agent_inbox(
     topic_value = topic.strip().casefold() if topic else None
     if topic_value and not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", topic_value):
         raise ValueError("topic must be a stable lowercase slug")
+    if all_projects and path is None and project_id is None:
+        parameters: list[object] = []
+        topic_sql = ""
+        if topic_value:
+            topic_sql = " AND c.display_text LIKE ?"
+            parameters.append(f"%| topic={topic_value} |%")
+        parameters.append(limit)
+        with database.connect() as connection:
+            rows = connection.execute(
+                "SELECT c.id,c.project_id,p.display_name AS project_name,c.display_text,c.created_by,c.updated_at "
+                "FROM claims c JOIN projects p ON p.id=c.project_id WHERE c.trust_state='proposed' "
+                "AND c.display_text LIKE 'RSO-CARD/v1 |%'"
+                f"{topic_sql} ORDER BY c.updated_at DESC,c.id DESC LIMIT ?",
+                tuple(parameters),
+            ).fetchall()
+        return {
+            "schema": "rso-agent-inbox/v1",
+            "scope": "all_projects",
+            "project_id": None,
+            "topic": topic_value,
+            "cards": [dict(row) for row in rows],
+        }
     project = resolve_existing_project(database, path=path, project_id=project_id)
     project_id_value = str(project["id"])
     parameters: list[object] = [project_id_value]

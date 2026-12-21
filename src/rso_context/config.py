@@ -60,7 +60,7 @@ TEXT_EXTENSIONS = {
     ".yml",
 }
 
-DOCUMENT_EXTENSIONS = {".docx"}
+DOCUMENT_EXTENSIONS = {".docx", ".pdf"}
 
 IGNORED_DIR_NAMES = {
     ".git",
@@ -132,7 +132,7 @@ IGNORED_FILE_NAMES = {
     "token.json",
 }
 
-SENSITIVE_SUFFIXES = {".key", ".p12", ".pfx", ".pem"}
+SENSITIVE_SUFFIXES = {".key", ".p12", ".pfx", ".pem", ".jks", ".keystore", ".ppk"}
 
 SENSITIVE_NAME_PATTERN = re.compile(
     r"(?:^|[._ -])(?:api[._ -]?keys?|access[._ -]?tokens?|auth|client[._ -]?secrets?|"
@@ -141,14 +141,48 @@ SENSITIVE_NAME_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# Words that always mark a file as sensitive, whatever its type.
+STRONG_SENSITIVE_NAME_PATTERN = re.compile(
+    r"(?:^|[._ -])(?:api[._ -]?keys?|client[._ -]?secrets?|credentials?|passwords?|passwd|"
+    r"private[._ -]?keys?|secrets?)(?:[._ -]|$)",
+    re.IGNORECASE,
+)
+
+# "auth", "token" and "tokens" alone are ambiguous: auth-policy.md,
+# token_budget.py and design-tokens.css are ordinary project files. They only
+# exclude data-like files; documentation and source code rely on the
+# content check (contains_sensitive_content) instead.
+WEAK_SENSITIVE_NAME_PATTERN = re.compile(
+    r"(?:^|[._ -])(?:access[._ -]?tokens?|auth|refresh[._ -]?tokens?|tokens?)(?:[._ -]|$)",
+    re.IGNORECASE,
+)
+
+TOKEN_FILE_NAME_PATTERN = re.compile(
+    r"(?:^|[._ -])(?:access|refresh)[._ -]?tokens?(?:[._ -]|$)",
+    re.IGNORECASE,
+)
+
+WEAK_SENSITIVE_ALLOWED_SUFFIXES = {
+    ".md", ".rst", ".txt", ".py", ".ts", ".js", ".css", ".tsx", ".jsx",
+    ".mjs", ".scss", ".html", ".vue", ".svelte",
+}
+
 
 def is_sensitive_path(path: Path) -> bool:
     name = path.name.casefold()
-    if name in IGNORED_FILE_NAMES or path.suffix.casefold() in SENSITIVE_SUFFIXES:
+    suffix = path.suffix.casefold()
+    if name in IGNORED_FILE_NAMES or suffix in SENSITIVE_SUFFIXES:
         return True
-    if name.startswith(".env."):
+    if name.startswith(".env"):
         return True
-    return bool(SENSITIVE_NAME_PATTERN.search(name))
+    if STRONG_SENSITIVE_NAME_PATTERN.search(name):
+        return True
+    if TOKEN_FILE_NAME_PATTERN.search(name):
+        # access_token.txt / refresh-tokens.json name a stored credential.
+        return True
+    if WEAK_SENSITIVE_NAME_PATTERN.search(name):
+        return suffix not in WEAK_SENSITIVE_ALLOWED_SUFFIXES
+    return False
 
 
 def git_executable() -> str:

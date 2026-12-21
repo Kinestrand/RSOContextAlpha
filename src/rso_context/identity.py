@@ -43,22 +43,131 @@ def sha256_file(path: Path, limit: int | None = None) -> str:
     return digest.hexdigest()
 
 
-def _git(path: Path, *args: str) -> str | None:
+GIT_TIMEOUT_SECONDS = 5.0
+
+
+class GitIdentityUnavailable(RuntimeError):
+    """Git metadata exists but Git could not report the repository identity.
+
+    Raised instead of silently treating the folder as a plain directory, which
+    used to register a second, duplicate project for the same checkout (for
+    example when Git timed out on a network share or refused the folder as
+    ``dubious ownership``).
+    """
+
+
+def _git_result_uncached(path: Path, *args: str, timeout: float | None = None) -> tuple[str | None, str, str]:
+    """Run Git and return (stdout or None, status, stderr).
+
+    status is ``ok``, ``failed`` (non-zero exit), ``timeout`` or ``missing``.
+    Uses Popen directly: on Windows, ``subprocess.run(..., timeout=...)`` kills
+    the child and then waits in ``communicate()`` for its pipes, which can block
+    far past the timeout when a network share or a grandchild keeps a pipe open.
+    After a timeout the process is killed and its pipes are closed without
+    waiting for them to drain.
+    """
+    limit = GIT_TIMEOUT_SECONDS if timeout is None else timeout
     try:
-        result = subprocess.run(
+        process = subprocess.Popen(
             [git_executable(), "-C", str(path), *args],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=5,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-    except (FileNotFoundError, subprocess.SubprocessError, OSError):
-        return None
-    if result.returncode != 0:
-        return None
-    value = result.stdout.strip()
-    return value or None
+    except (FileNotFoundError, OSError) as error:
+        return None, "missing", str(error)
+    try:
+        stdout, stderr = process.communicate(timeout=limit)
+    except subprocess.TimeoutExpired:
+        try:
+            process.kill()
+        except OSError:
+            pass
+        for stream in (process.stdout, process.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            pass
+        return None, "timeout", ""
+    except (OSError, subprocess.SubprocessError) as error:
+        try:
+            process.kill()
+        except OSError:
+            pass
+        return None, "failed", str(error)
+    err_text = (stderr or b"").decode("utf-8", errors="replace").strip()
+    if process.returncode != 0:
+        return None, "failed", err_text
+    value = (stdout or b"").decode("utf-8", errors="replace").strip()
+    return (value or None), "ok", err_text
+
+
+_GIT_CACHE: dict[tuple[str, tuple[str, ...], tuple], tuple[str | None, str, str]] = {}
+_GIT_CACHE_LIMIT = 512
+
+
+def _git_fingerprint(path: Path) -> tuple:
+    """Cheap stat fingerprint of the Git metadata that identity depends on."""
+    marks: list[tuple] = []
+    for folder in (path, *path.parents):
+        marker = folder / ".git"
+        if not os.path.lexists(marker):
+            continue
+        git_dir = marker
+        try:
+            if marker.is_file():
+                text = marker.read_text(encoding="utf-8", errors="replace").strip()
+                if text.lower().startswith("gitdir:"):
+                    target = Path(text.split(":", 1)[1].strip())
+                    git_dir = target if target.is_absolute() else (folder / target)
+            candidates = [marker, git_dir, git_dir / "HEAD", git_dir / "config", git_dir / "commondir"]
+            commondir = git_dir / "commondir"
+            if commondir.is_file():
+                common = Path(commondir.read_text(encoding="utf-8").strip())
+                common = common if common.is_absolute() else git_dir / common
+                candidates.extend([common, common / "config", common / "HEAD"])
+            for candidate in candidates:
+                try:
+                    st = candidate.stat()
+                    marks.append((str(candidate), st.st_mtime_ns, st.st_size))
+                except OSError:
+                    marks.append((str(candidate), None, None))
+        except OSError:
+            marks.append((str(marker), None, None))
+        break
+    return tuple(marks)
+
+
+def _git_result(path: Path, *args: str, timeout: float | None = None) -> tuple[str | None, str, str]:
+    fingerprint = _git_fingerprint(path)
+    key = (os.path.normcase(str(path)), tuple(args), fingerprint)
+    if fingerprint and key in _GIT_CACHE:
+        return _GIT_CACHE[key]
+    result = _git_result_uncached(path, *args, timeout=timeout)
+    # Cache successes and definite failures; never cache timeouts or a missing Git.
+    if fingerprint and result[1] in ("ok", "failed"):
+        if len(_GIT_CACHE) >= _GIT_CACHE_LIMIT:
+            _GIT_CACHE.clear()
+        _GIT_CACHE[key] = result
+    return result
+
+
+def _git(path: Path, *args: str) -> str | None:
+    return _git_result(path, *args)[0]
+
+
+def git_metadata_present(path: Path) -> bool:
+    """True when the folder or an ancestor has a .git file or directory."""
+    try:
+        return any(os.path.lexists(folder / ".git") for folder in (path, *path.parents))
+    except OSError:
+        return False
 
 
 def normalize_git_remote(value: str | None) -> str | None:
@@ -144,7 +253,20 @@ def inspect_project(path: str | Path) -> ProjectIdentity:
     if not resolved.is_dir():
         raise FileNotFoundError(f"Project path is not a directory: {resolved}")
 
-    worktree = _git(resolved, "rev-parse", "--show-toplevel")
+    worktree, top_status, top_error = _git_result(resolved, "rev-parse", "--show-toplevel")
+    if not worktree and git_metadata_present(resolved):
+        # The folder is inside a Git checkout, but Git did not confirm it
+        # (timeout on a slow or network path, dubious-ownership refusal, broken
+        # Git). Falling back to a directory identity here would register a
+        # duplicate project for the same folder, so fail loudly instead.
+        detail = top_error or top_status
+        raise GitIdentityUnavailable(
+            f"Git could not identify the repository at {resolved} ({top_status}: {detail}). "
+            "Not registering it as a plain directory, which would duplicate the project. "
+            "Retry when Git responds; for network shares check Git safe.directory and RSO_GIT."
+        )
+    if worktree and top_status == "ok":
+        pass
     project_root = Path(worktree).resolve() if worktree else resolved
     common_dir = _git(project_root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if common_dir:
@@ -241,6 +363,73 @@ def _same_folder_project(connection, identity: ProjectIdentity):
     )
 
 
+def _cached_identity(database: Database, path: str | Path) -> ProjectIdentity | None:
+    """Reuse the stored identity of an already-registered folder without running Git.
+
+    Only an exact alias path match counts, and only when the folder's Git
+    status still agrees with the stored kind: a plain folder that later became
+    a Git checkout is inspected again so it gets its Git identity.
+    """
+    if not database.path.exists():
+        return None
+    try:
+        resolved = Path(path).expanduser().resolve()
+    except OSError:
+        return None
+    variants = {os.path.normcase(v) for v in path_variants(resolved)}
+    try:
+        with database.connect() as connection:
+            has_alias = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_aliases'"
+            ).fetchone()
+            if not has_alias:
+                return None
+            rows = connection.execute(
+                "SELECT a.resolved_path, a.identity_json, p.kind FROM project_aliases a "
+                "JOIN projects p ON p.id=a.project_id WHERE a.resolved_path IS NOT NULL "
+                "ORDER BY a.last_seen DESC, a.id DESC"
+            ).fetchall()
+    except Exception:
+        return None
+    for row in rows:
+        stored_path = str(row["resolved_path"])
+        if os.path.normcase(stored_path.rstrip("/\\") or stored_path) not in variants:
+            continue
+        try:
+            data = json.loads(row["identity_json"] or "{}")
+        except (TypeError, ValueError):
+            return None
+        kind = str(data.get("kind") or "")
+        key = str(data.get("canonical_key") or "")
+        if not kind or not key or str(data.get("resolved_path") or "") != stored_path:
+            return None
+        if not Path(stored_path).is_dir():
+            return None
+        has_git = git_metadata_present(Path(stored_path))
+        if kind == "directory" and has_git:
+            return None
+        if kind == "git" and not has_git:
+            return None
+        try:
+            return ProjectIdentity(
+                resolved_path=stored_path,
+                display_name=str(data.get("display_name") or Path(stored_path).name),
+                kind=kind,
+                canonical_key=key,
+                git_remote=data.get("git_remote"),
+                git_root_commit=data.get("git_root_commit"),
+                git_common_dir=data.get("git_common_dir"),
+                git_worktree_root=data.get("git_worktree_root"),
+                structure_hash=str(data.get("structure_hash") or ""),
+                marker_count=int(data.get("marker_count") or 0),
+                marker_file_count=int(data.get("marker_file_count") or 0),
+                structure_records=list(data.get("structure_records") or []),
+            )
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
 def register_project(
     database: Database,
     path: str | Path,
@@ -250,7 +439,16 @@ def register_project(
     scope: str = "project",
 ) -> dict[str, object]:
     database.initialize()
-    identity = inspect_project(path)
+    try:
+        identity = inspect_project(path)
+    except GitIdentityUnavailable:
+        # Git is present but could not answer. Reuse the identity already
+        # registered for this exact folder instead of failing a known project;
+        # never invent a directory identity (that created duplicates).
+        cached = _cached_identity(database, path)
+        if cached is None:
+            raise
+        identity = cached
     now = utc_now()
     match_method = "canonical_key"
     confidence = 1.0

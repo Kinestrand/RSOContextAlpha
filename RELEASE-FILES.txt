@@ -29,6 +29,7 @@ src/rso_context/cli.py
 src/rso_context/compact.py
 src/rso_context/config.py
 src/rso_context/db.py
+src/rso_context/decisions.py
 src/rso_context/discovery.py
 src/rso_context/identity.py
 src/rso_context/ingest.py
