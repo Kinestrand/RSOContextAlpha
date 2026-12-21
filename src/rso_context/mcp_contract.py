@@ -144,6 +144,17 @@ TOOLS = (
             "validation changes trust_state; observed claims stay unverified without one."
         ),
     },
+    {
+        "name": "rso_propose",
+        "writes": True,
+        "required": ("text", "path", "agent"),
+        "description": (
+            "File a proposed claim for an already-registered project. The claim is stored as "
+            "proposed, never observed or verified; only a named validation (rso_validate) by a "
+            "person or validator changes that. If the same text already exists, the existing "
+            "claim is returned unchanged. This writes."
+        ),
+    },
 )
 
 TOOL_NAMES = tuple(item["name"] for item in TOOLS)

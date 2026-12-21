@@ -80,7 +80,9 @@ class TextChunk:
 
 def _media_type(path: Path) -> str:
     if path.suffix.lower() == ".docx":
-        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        return DOCX_MEDIA_TYPE
+    if path.suffix.lower() == ".pdf":
+        return PDF_MEDIA_TYPE
     if path.suffix.lower() in {".md", ".rst"}:
         return "text/markdown"
     if path.suffix.lower() in {".json"}:
@@ -322,9 +324,103 @@ def _docx_text(path: Path) -> str:
     return "\n\n".join(paragraphs)
 
 
+PDF_MEDIA_TYPE = "application/pdf"
+DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+EXTRACTED_MEDIA_TYPES = frozenset({DOCX_MEDIA_TYPE, PDF_MEDIA_TYPE})
+PDF_MAX_PAGES = 500
+PDF_TIMEOUT_SECONDS = 60
+
+
+class PdfTextUnavailable(ValueError):
+    """No PDF text extractor is installed, or extraction failed."""
+
+
+def _pdf_text_pdftotext(path: Path) -> str | None:
+    import shutil
+
+    tool = shutil.which("pdftotext")
+    if not tool:
+        return None
+    try:
+        process = subprocess.Popen(
+            [tool, "-enc", "UTF-8", "-l", str(PDF_MAX_PAGES), str(path), "-"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except OSError:
+        return None
+    try:
+        stdout, _stderr = process.communicate(timeout=PDF_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        for stream in (process.stdout, process.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except OSError:
+                pass
+        raise PdfTextUnavailable("pdftotext timed out")
+    if process.returncode != 0:
+        raise PdfTextUnavailable("pdftotext failed")
+    return stdout.decode("utf-8", errors="replace").replace("\f", "\n")
+
+
+def _pdf_text_pypdf(path: Path) -> str | None:
+    try:
+        import pypdf  # type: ignore
+    except ImportError:
+        try:
+            import PyPDF2 as pypdf  # type: ignore
+        except ImportError:
+            return None
+    try:
+        reader = pypdf.PdfReader(str(path))
+        pages = []
+        for page in list(reader.pages)[:PDF_MAX_PAGES]:
+            pages.append(page.extract_text() or "")
+    except Exception as error:  # malformed or encrypted PDFs
+        raise PdfTextUnavailable(f"PDF text extraction failed: {error}") from error
+    return "\n\n".join(pages)
+
+
+def pdf_extractor_available() -> str | None:
+    import shutil
+
+    if shutil.which("pdftotext"):
+        return "pdftotext"
+    try:
+        import pypdf  # type: ignore  # noqa: F401
+
+        return "pypdf"
+    except ImportError:
+        try:
+            import PyPDF2  # type: ignore  # noqa: F401
+
+            return "PyPDF2"
+        except ImportError:
+            return None
+
+
+def _pdf_text(path: Path) -> str:
+    """Extract text from a PDF with pdftotext (poppler) or pypdf when present."""
+    text = _pdf_text_pdftotext(path)
+    if text is None:
+        text = _pdf_text_pypdf(path)
+    if text is None:
+        raise PdfTextUnavailable("no PDF text extractor (install poppler-utils or pypdf)")
+    if b"\x00" in text[:4096].encode("utf-8", errors="replace"):
+        text = text.replace("\x00", "")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def extract_text(path: Path) -> str:
-    if path.suffix.lower() == ".docx":
+    suffix = path.suffix.lower()
+    if suffix == ".docx":
         return _docx_text(path)
+    if suffix == ".pdf":
+        return _pdf_text(path)
     return _decode_text(path)
 
 
@@ -452,6 +548,35 @@ def _upsert_edge(
     )
 
 
+DOC_CLAIM_SUFFIXES = {".md", ".markdown", ".rst", ".txt", ".docx", ".pdf", ".tex"}
+DOC_CLAIM_NAMES = {"agents.md", "claude.md", "gemini.md"}
+NON_CLAIM_DIR_NAMES = {
+    "test", "tests", "testing", "__tests__", "fixture", "fixtures", "testdata",
+    "__fixtures__", "spec", "specs", "archive", "archives",
+}
+
+
+def is_claim_source(relative_path: str) -> bool:
+    """Claims come from documentation and policy files only.
+
+    Source code, JSON/config and test files used to produce most observed
+    claims ("required": true, error strings), burying real project rules.
+    """
+    parts = [part.casefold() for part in str(relative_path).replace("\\", "/").split("/") if part]
+    if not parts:
+        return False
+    name = parts[-1]
+    if any(part in NON_CLAIM_DIR_NAMES for part in parts[:-1]):
+        return False
+    if name.startswith("test_") or name.endswith(("_test.py", ".test.ts", ".test.js", ".spec.ts", ".spec.js")):
+        return False
+    if name in DOC_CLAIM_NAMES or name.startswith("readme"):
+        return True
+    if "docs" in parts[:-1] or "doc" in parts[:-1] or "decisions" in parts[:-1]:
+        return Path(name).suffix in DOC_CLAIM_SUFFIXES
+    return Path(name).suffix in DOC_CLAIM_SUFFIXES
+
+
 def _extract_graph(
     connection,
     *,
@@ -460,73 +585,87 @@ def _extract_graph(
     relative_path: str,
     chunk_id: int,
     chunk: TextChunk,
+    with_graph: bool = False,
+    extract_claims: bool = True,
 ) -> tuple[int, int]:
-    project_node = _upsert_node(
-        connection,
-        project_id=project_id,
-        kind="project",
-        name=project_id,
-        properties={"project_id": project_id},
-    )
-    source_node = _upsert_node(
-        connection,
-        project_id=project_id,
-        kind="source",
-        name=relative_path,
-        properties={"source_id": source_id, "relative_path": relative_path},
-    )
-    _upsert_edge(
-        connection,
-        project_id=project_id,
-        subject_id=project_node,
-        predicate="contains",
-        object_id=source_node,
-        evidence_chunk_id=chunk_id,
-        rule_id="structure.project-source.v1",
-    )
+    """Record claims for a chunk; write graph nodes/edges only when asked.
 
+    Default ingest is lean: containment is already modeled by foreign keys
+    (chunks -> source_versions -> sources -> projects) and code symbols belong
+    to Graft, so the per-chunk ``contains`` edges and ``symbol`` nodes are only
+    written with ``with_graph=True`` (CLI ``ingest --with-graph``).
+    """
     entity_count = 0
     claim_count = 0
-    if chunk.heading:
-        heading_node = _upsert_node(
+    source_node = None
+    if with_graph:
+        project_node = _upsert_node(
             connection,
             project_id=project_id,
-            kind="topic",
-            name=chunk.heading,
-            properties={"heading": chunk.heading},
+            kind="project",
+            name=project_id,
+            properties={"project_id": project_id},
+        )
+        source_node = _upsert_node(
+            connection,
+            project_id=project_id,
+            kind="source",
+            name=relative_path,
+            properties={"source_id": source_id, "relative_path": relative_path},
         )
         _upsert_edge(
             connection,
             project_id=project_id,
-            subject_id=source_node,
-            predicate="has_topic",
-            object_id=heading_node,
+            subject_id=project_node,
+            predicate="contains",
+            object_id=source_node,
             evidence_chunk_id=chunk_id,
-            rule_id="structure.heading.v1",
+            rule_id="structure.project-source.v1",
         )
-        entity_count += 1
 
-    symbols: set[str] = set()
-    for pattern in SYMBOL_PATTERNS:
-        symbols.update(pattern.findall(chunk.text))
-    for symbol in sorted(symbols, key=str.casefold):
-        symbol_node = _upsert_node(
-            connection,
-            project_id=project_id,
-            kind="symbol",
-            name=symbol,
-            properties={"declared_in": relative_path},
-        )
-        _upsert_edge(
-            connection,
-            project_id=project_id,
-            subject_id=source_node,
-            predicate="declares",
-            object_id=symbol_node,
-            evidence_chunk_id=chunk_id,
-            rule_id="structure.symbol.v1",
-        )
-        entity_count += 1
+        if chunk.heading:
+            heading_node = _upsert_node(
+                connection,
+                project_id=project_id,
+                kind="topic",
+                name=chunk.heading,
+                properties={"heading": chunk.heading},
+            )
+            _upsert_edge(
+                connection,
+                project_id=project_id,
+                subject_id=source_node,
+                predicate="has_topic",
+                object_id=heading_node,
+                evidence_chunk_id=chunk_id,
+                rule_id="structure.heading.v1",
+            )
+            entity_count += 1
+
+        symbols: set[str] = set()
+        for pattern in SYMBOL_PATTERNS:
+            symbols.update(pattern.findall(chunk.text))
+        for symbol in sorted(symbols, key=str.casefold):
+            symbol_node = _upsert_node(
+                connection,
+                project_id=project_id,
+                kind="symbol",
+                name=symbol,
+                properties={"declared_in": relative_path},
+            )
+            _upsert_edge(
+                connection,
+                project_id=project_id,
+                subject_id=source_node,
+                predicate="declares",
+                object_id=symbol_node,
+                evidence_chunk_id=chunk_id,
+                rule_id="structure.symbol.v1",
+            )
+            entity_count += 1
+
+    if not extract_claims:
+        return entity_count, claim_count
 
     statements = re.split(r"(?<=[.!?])\s+|\n+", chunk.text)
     for statement in statements:
@@ -546,23 +685,32 @@ def _extract_graph(
             "INSERT OR IGNORE INTO claim_evidence(claim_id,chunk_id,relation) VALUES(?,?,?)",
             (claim_id, chunk_id, "states"),
         )
-        claim_node = _upsert_node(
-            connection,
-            project_id=project_id,
-            kind="claim",
-            name=normalized,
-            properties={"claim_id": claim_id, "display_text": display},
-        )
-        _upsert_edge(
-            connection,
-            project_id=project_id,
-            subject_id=source_node,
-            predicate="states",
-            object_id=claim_node,
-            evidence_chunk_id=chunk_id,
-            rule_id="claim.modal.v1",
-        )
         claim_count += 1
+        if with_graph:
+            if source_node is None:
+                source_node = _upsert_node(
+                    connection,
+                    project_id=project_id,
+                    kind="source",
+                    name=relative_path,
+                    properties={"source_id": source_id, "relative_path": relative_path},
+                )
+            claim_node = _upsert_node(
+                connection,
+                project_id=project_id,
+                kind="claim",
+                name=normalized,
+                properties={"claim_id": claim_id, "display_text": display},
+            )
+            _upsert_edge(
+                connection,
+                project_id=project_id,
+                subject_id=source_node,
+                predicate="states",
+                object_id=claim_node,
+                evidence_chunk_id=chunk_id,
+                rule_id="claim.modal.v1",
+            )
 
     return entity_count, claim_count
 
@@ -585,9 +733,60 @@ def _read_text_and_hash(path: Path) -> tuple[str, str]:
     """Read a file once: its sha256 (same as sha256_file) and its text."""
     data = path.read_bytes()
     content_hash = hashlib.sha256(data).hexdigest()
-    if path.suffix.lower() == ".docx":
+    suffix = path.suffix.lower()
+    if suffix == ".docx":
         return _docx_text(path), content_hash
+    if suffix == ".pdf":
+        return _pdf_text(path), content_hash
     return _decode_bytes(data), content_hash
+
+
+def _rebuild_version_chunks(
+    connection,
+    *,
+    version_id: int,
+    text: str,
+    project_id: str,
+    source_id: int,
+    relative_path: str,
+    limits: Limits,
+    counters: dict[str, int],
+    with_graph: bool,
+) -> None:
+    seen_chunk_hashes: set[str] = set()
+    for chunk in chunk_text(text, limits.chunk_characters):
+        chunk_hash = sha256_text(chunk.text)
+        if chunk_hash in seen_chunk_hashes:
+            counters["chunks_deduplicated"] += 1
+            continue
+        seen_chunk_hashes.add(chunk_hash)
+        chunk_cursor = connection.execute(
+            "INSERT INTO chunks(source_version_id,ordinal,line_start,line_end,heading,text,chunk_hash) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (version_id, chunk.ordinal, chunk.line_start, chunk.line_end, chunk.heading, "", chunk_hash),
+        )
+        chunk_id = int(chunk_cursor.lastrowid)
+        insert_fts(
+            connection,
+            text=chunk.text,
+            heading=chunk.heading or "",
+            path=relative_path,
+            project_id=project_id,
+            chunk_id=chunk_id,
+        )
+        entity_count, claim_count = _extract_graph(
+            connection,
+            project_id=project_id,
+            source_id=source_id,
+            relative_path=relative_path,
+            chunk_id=chunk_id,
+            chunk=chunk,
+            with_graph=with_graph,
+            extract_claims=is_claim_source(relative_path),
+        )
+        counters["chunks_added"] += 1
+        counters["entities_observed"] += entity_count
+        counters["claims_observed"] += claim_count
 
 
 def _write_prepared(
@@ -599,6 +798,7 @@ def _write_prepared(
     limits: Limits,
     ingest_paths: set[str],
     counters: dict[str, int],
+    with_graph: bool = False,
 ) -> None:
     """Write one changed file. Runs inside a write transaction; never reads the file."""
     path_obj = item.path_obj
@@ -640,18 +840,40 @@ def _write_prepared(
                 for row in connection.execute(
                     "SELECT c.id FROM chunks c "
                     "JOIN source_versions v ON v.id=c.source_version_id "
-                    "WHERE v.source_id=?",
-                    (source_id,),
+                    "WHERE v.source_id=? AND v.content_hash=?",
+                    (source_id, rename_source["current_hash"]),
                 )
             ]
-            for batch in batched(
-                fts_rowids_for_chunks(connection, chunk_ids), sql_batch_size(connection, reserve=9)
-            ):
-                placeholders = ",".join("?" for _ in batch)
-                connection.execute(
-                    f"UPDATE chunk_fts SET path=? WHERE rowid IN ({placeholders})",
-                    (relative_path, *batch),
-                )
+            from .db import chunk_fts_is_contentless
+
+            if chunk_fts_is_contentless(connection):
+                # A contentless index cannot update stored column values:
+                # re-index the renamed file's current chunks under the new path.
+                delete_fts_for_chunks(connection, chunk_ids)
+                for row in connection.execute(
+                    "SELECT c.id, c.text, c.heading, c.line_start, c.line_end FROM chunks c "
+                    "JOIN source_versions v ON v.id=c.source_version_id "
+                    "WHERE v.source_id=? AND v.content_hash=? ORDER BY c.ordinal",
+                    (source_id, rename_source["current_hash"]),
+                ).fetchall():
+                    plate = slice_source_lines(item.text, int(row["line_start"]), int(row["line_end"]))
+                    insert_fts(
+                        connection,
+                        text=plate or (row["text"] or ""),
+                        heading=row["heading"] or "",
+                        path=relative_path,
+                        project_id=project_id,
+                        chunk_id=int(row["id"]),
+                    )
+            else:
+                for batch in batched(
+                    fts_rowids_for_chunks(connection, chunk_ids), sql_batch_size(connection, reserve=9)
+                ):
+                    placeholders = ",".join("?" for _ in batch)
+                    connection.execute(
+                        f"UPDATE chunk_fts SET path=? WHERE rowid IN ({placeholders})",
+                        (relative_path, *batch),
+                    )
             counters["files_renamed"] += 1
             return
         cursor = connection.execute(
@@ -722,17 +944,34 @@ def _write_prepared(
                 relative_path=relative_path,
                 chunk_id=chunk_id,
                 chunk=chunk,
+                with_graph=with_graph,
+                extract_claims=is_claim_source(relative_path),
             )
             counters["chunks_added"] += 1
             counters["entities_observed"] += entity_count
             counters["claims_observed"] += claim_count
     else:
         version_id = int(version["id"])
-        for row in connection.execute(
+        existing_rows = connection.execute(
             "SELECT id,text,heading,line_start,line_end FROM chunks "
             "WHERE source_version_id=? ORDER BY ordinal",
             (version_id,),
-        ).fetchall():
+        ).fetchall()
+        if not existing_rows:
+            # The version was pruned as superseded history; rebuild its chunks
+            # from the live text (same content hash) and index them again.
+            _rebuild_version_chunks(
+                connection,
+                version_id=version_id,
+                text=text,
+                project_id=project_id,
+                source_id=source_id,
+                relative_path=relative_path,
+                limits=limits,
+                counters=counters,
+                with_graph=with_graph,
+            )
+        for row in existing_rows:
             plate = slice_source_lines(text, int(row["line_start"]), int(row["line_end"]))
             fts_body = plate or (row["text"] or "")
             insert_fts(
@@ -743,6 +982,11 @@ def _write_prepared(
                 project_id=project_id,
                 chunk_id=int(row["id"]),
             )
+    if source is not None:
+        from .prune import prune_superseded_for_source
+
+        pruned = prune_superseded_for_source(connection, source_id)
+        counters["superseded_chunks_pruned"] = counters.get("superseded_chunks_pruned", 0) + pruned["chunks"]
 
 
 def ingest_project(
@@ -755,6 +999,7 @@ def ingest_project(
     scope: str = "project",
     only_paths: list[str | Path] | None = None,
     batch_files: int = INGEST_BATCH_FILES,
+    with_graph: bool = False,
 ) -> dict[str, object]:
     """Incrementally ingest one project.
 
@@ -804,6 +1049,7 @@ def ingest_project(
         "chunks_deduplicated": 0,
         "entities_observed": 0,
         "claims_observed": 0,
+        "superseded_chunks_pruned": 0,
         "write_batches": 0,
     }
     ingest_paths: set[str] = set()
@@ -876,6 +1122,7 @@ def ingest_project(
                 _write_prepared(
                     connection, item, project_id=project_id, now=now, limits=limits,
                     ingest_paths=ingest_paths, counters=counters,
+                    with_graph=with_graph,
                 )
             after = counters["files_added"] + counters["files_updated"] + counters["files_renamed"]
             if after != before:

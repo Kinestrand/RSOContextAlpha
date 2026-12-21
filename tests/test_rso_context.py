@@ -347,7 +347,7 @@ class RsoContextAlphaTests(unittest.TestCase):
             root = Path(tmp)
             project_path = self._project_dir(root)
             database = Database(root / "context.sqlite3")
-            ingest_project(database, project_path, agent="tester")
+            ingest_project(database, project_path, agent="tester", with_graph=True)
             now = utc_now()
             with database.transaction() as connection:
                 project_id = str(connection.execute("SELECT id FROM projects").fetchone()[0])

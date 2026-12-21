@@ -21,7 +21,9 @@ class PlatformBoundaryTests(unittest.TestCase):
             if upper.samefile(lower):
                 self.skipTest("filesystem is case-insensitive")
             self.assertEqual(bind_roots([str(upper), str(lower)]), [upper, lower])
-            with sqlite3.connect(":memory:") as db:
+            db = sqlite3.connect(":memory:")
+            self.addCleanup(db.close)
+            if True:
                 db.execute("CREATE TABLE sources (path TEXT)")
                 paths = [str(upper / "AGENTS.md"), str(lower / "AGENTS.md"), str(upper) + "-other/AGENTS.md"]
                 db.executemany("INSERT INTO sources VALUES (?)", [(p,) for p in paths])

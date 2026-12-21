@@ -21,7 +21,7 @@ from .mcp_contract import (
     resolve_workspace_path,
     restrict_packet_to_roots,
 )
-from .audit import record_validation, resolve_claim_id
+from .audit import propose_claim, record_validation, resolve_claim_id
 from .check import CHECK_SCHEMA, check_questions, explain_check, fit_check
 from .compact import compact_packet, expand_reference
 from .config import Limits
@@ -384,7 +384,19 @@ def build_server(*, db_path: str, roots: list[str], strict_roots: bool = False):
 
         return _invoke(error_type, run)
 
+    @mcp.tool()
+    def rso_propose(text: str, path: str, agent: str) -> dict:
+        """File a proposed claim for a registered project. It stays proposed until a named validation."""
+
+        def run():
+            resolved = workspace(path)
+            attributed = require_agent(agent)
+            return propose_claim(database, text, agent=attributed, path=resolved)
+
+        return _invoke(error_type, run)
+
     advertised = {
+        rso_propose.__name__,
         rso_validate.__name__,
         rso_use.__name__,
         rso_query.__name__,

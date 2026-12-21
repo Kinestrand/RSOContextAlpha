@@ -236,7 +236,12 @@ def command_ingest(args: argparse.Namespace) -> int:
         paths = [_require_bounded(args.path or Path.cwd(), args)]
     for path in paths:
         if Path(path).is_dir():
-            results.append(ingest_project(database, path, agent=args.agent, limits=_limits(args)))
+            results.append(
+                ingest_project(
+                    database, path, agent=args.agent, limits=_limits(args),
+                    with_graph=getattr(args, "with_graph", False),
+                )
+            )
     summary = {"results": results, "count": len(results)}
     if skipped:
         summary["skipped_broad"] = skipped
@@ -336,6 +341,7 @@ def command_pending(args: argparse.Namespace) -> int:
             agent=args.agent,
             path=args.path,
             project_id=None,
+            all_projects=args.path is None,
         )
     )
     return 0
@@ -349,6 +355,7 @@ def command_inbox(args: argparse.Namespace) -> int:
             path=args.path,
             topic=args.topic,
             limit=args.limit,
+            all_projects=args.path is None,
         )
     )
     return 0
@@ -676,6 +683,7 @@ def command_doctor(args: argparse.Namespace) -> int:
         except sqlite3.OperationalError as error:
             checks["fts5"] = False
             checks["fts5_error"] = str(error)
+    checks["warnings"] = timed("health", lambda: ledger_health_warnings(database))
     checks["mcp"] = timed("mcp_runtime", runtime_status)
     checks["mcp_clients"] = timed("mcp_clients", inspect_clients)
     checks["ready"] = checks["quick_check"] == "ok" and checks["fts5"] is True and checks["git"] is not None
@@ -683,6 +691,84 @@ def command_doctor(args: argparse.Namespace) -> int:
     _print(checks)
     return 0 if checks["ready"] else 1
 
+
+
+def command_record_decision(args: argparse.Namespace) -> int:
+    from .decisions import record_decision
+
+    database = _database(args)
+    _print(
+        record_decision(
+            args.path or Path.cwd(),
+            title=args.title,
+            decision=args.decision,
+            author=args.author,
+            source=args.source,
+            day=args.date,
+            ingest=args.ingest,
+            database=database,
+        )
+    )
+    return 0
+
+
+def ledger_health_warnings(database: Database) -> list[dict[str, object]]:
+    """Actionable maintenance warnings. Read-only; never fails doctor."""
+    from .cleanup import plan_cleanup
+    from .prune import plan_orphans
+
+    warnings: list[dict[str, object]] = []
+    if not database.path.exists():
+        return warnings
+    try:
+        with database.connect() as connection:
+            total = int(connection.execute("SELECT COUNT(*) FROM chunks").fetchone()[0])
+            from .db import chunk_fts_is_contentless
+
+            contentless = chunk_fts_is_contentless(connection)
+        orphans = plan_orphans(database)
+        superseded = int(orphans["superseded_chunks"])
+        prunable = int(orphans["prunable_chunks"])
+        if total and superseded / total > 0.30:
+            warnings.append({
+                "code": "orphan_chunks",
+                "message": (
+                    f"{superseded} of {total} chunks ({superseded / total:.0%}) belong to superseded file "
+                    f"versions; {prunable} can be pruned. Back up, then run prune-orphans --apply --yes."
+                ),
+                "superseded_chunks": superseded,
+                "total_chunks": total,
+                "prunable_chunks": prunable,
+            })
+        cleanup = plan_cleanup(database)
+        groups = int(cleanup["summary"]["merge_groups"])
+        if groups:
+            warnings.append({
+                "code": "duplicate_projects",
+                "message": (
+                    f"{groups} duplicate project group(s) found. Review with cleanup-projects, "
+                    "then merge with cleanup-projects --apply --yes after a backup."
+                ),
+                "merge_groups": groups,
+            })
+        size = database.path.stat().st_size
+        if size > 1024 ** 3 and prunable:
+            warnings.append({
+                "code": "large_database",
+                "message": (
+                    f"The ledger is {size / 1024 ** 3:.2f} GB and holds {prunable} prunable chunks. "
+                    "Back up, run prune-orphans --apply --yes, then compact --yes when idle."
+                ),
+                "database_bytes": size,
+            })
+        if contentless is False:
+            warnings.append({
+                "code": "fts_stores_text_copy",
+                "message": "chunk_fts stores a second copy of indexed text (ledger created before contentless FTS).",
+            })
+    except (sqlite3.Error, OSError, ValueError, KeyError) as error:
+        warnings.append({"code": "health_check_failed", "message": str(error)})
+    return warnings
 
 
 def command_compact_pointers(args: argparse.Namespace) -> int:
@@ -693,7 +779,7 @@ def command_compact_pointers(args: argparse.Namespace) -> int:
 
 def command_admin(args: argparse.Namespace) -> int:
     database = _database(args)
-    serve_admin(database, port=args.port)
+    serve_admin(database, port=args.port, validator=getattr(args, "validator", None))
     return 0
 
 
@@ -821,6 +907,11 @@ def build_parser() -> argparse.ArgumentParser:
     ingest_parser.add_argument("--all", action="store_true")
     _add_allow_broad(ingest_parser)
     ingest_parser.add_argument("--agent", default="observer")
+    ingest_parser.add_argument(
+        "--with-graph",
+        action="store_true",
+        help="Also write graph nodes and edges (contains, topics, code symbols). Off by default.",
+    )
     _add_common_limits(ingest_parser)
     ingest_parser.set_defaults(function=command_ingest)
 
@@ -904,10 +995,25 @@ def build_parser() -> argparse.ArgumentParser:
     inbox_parser = subparsers.add_parser(
         "inbox", help="List open RSO-CARD/v1 coordination proposals"
     )
-    inbox_parser.add_argument("--path", default=str(Path.cwd()))
+    inbox_parser.add_argument(
+        "--path", help="Project folder. Without --path, list open cards across all registered projects."
+    )
     inbox_parser.add_argument("--topic")
     inbox_parser.add_argument("--limit", type=int, default=50)
     inbox_parser.set_defaults(function=command_inbox)
+
+    decision_parser = subparsers.add_parser(
+        "record-decision",
+        help="Write a dated, attributed decision record under docs/decisions/",
+    )
+    decision_parser.add_argument("--path", help="Project workspace (default: current folder)")
+    decision_parser.add_argument("--title", required=True)
+    decision_parser.add_argument("--decision", required=True)
+    decision_parser.add_argument("--author", required=True)
+    decision_parser.add_argument("--source", help="Where the decision came from, e.g. Relay message id")
+    decision_parser.add_argument("--date", help="ISO date (default: today)")
+    decision_parser.add_argument("--ingest", action="store_true", help="Refresh just this file in the ledger")
+    decision_parser.set_defaults(function=command_record_decision)
 
     watch_parser = subparsers.add_parser(
         "watch",
@@ -1039,9 +1145,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     admin_parser = subparsers.add_parser(
         "admin",
-        help="Read-only HTML viewer bound to 127.0.0.1",
+        help="HTML viewer bound to 127.0.0.1, with a CSRF-protected validation triage page at /triage",
     )
     admin_parser.add_argument("--port", type=int, default=7432)
+    admin_parser.add_argument("--validator", help="Default validator name on the triage page (or RSO_VALIDATOR)")
     admin_parser.set_defaults(function=command_admin)
 
     replay_parser = subparsers.add_parser(
