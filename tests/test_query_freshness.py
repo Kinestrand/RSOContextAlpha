@@ -28,7 +28,7 @@ class QueryFreshnessTests(unittest.TestCase):
         self.ingest()
 
     def ingest(self):
-        return ingest_project(self.database, self.workspace, agent="freshness-test")
+        return ingest_project(self.database, self.workspace, agent="freshness-test", with_graph=True)
 
     def query(self, agent="a", **kwargs):
         # These tests pin stale-plate labelling, so the edited-file refresh is off.
@@ -112,6 +112,7 @@ class QueryFreshnessTests(unittest.TestCase):
         self.assertEqual(current["partition"]["leaves"][0]["evidence_count"], 1)
 
     def test_graph_backing_is_checked_when_no_text_hits_are_requested(self):
+        # Graph rows are opt-in on ingest since default ingest is lean.
         first = self.query(limit=0, include_graph=True)
         self.assertFalse(first["evidence"])
         self.assertTrue(first["graph_nodes"])

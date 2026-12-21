@@ -160,7 +160,16 @@ class FreshnessTests(Fixture):
         packet = self.query(use_cache=False, refresh_stale=False)
         item = packet["evidence"][0]
         self.assertTrue(item["stale"])
-        self.assertIn("blue", item["text"])
+        with self.database.connect() as connection:
+            from rso_context.db import chunk_fts_is_contentless
+
+            contentless = chunk_fts_is_contentless(connection)
+        if contentless:
+            # A contentless index keeps no copy of the text, so a stale plate
+            # comes back empty (never the edited file's new text).
+            self.assertEqual(item["text"], "")
+        else:
+            self.assertIn("blue", item["text"])
         self.assertNotIn("pink", item["text"])
         self.assertEqual(packet["empty_result"]["kind"], "only_stale_spans")
 
@@ -284,10 +293,12 @@ class PruneTests(Fixture):
         self.policy.write_text("Decision: widgets must be pink.\n", encoding="utf-8")
         self.ingest()
         plan = plan_orphans(self.database)
-        self.assertEqual(plan["superseded_chunks"], 2)
-        self.assertEqual(plan["prunable_chunks"], 1)
+        # Ingest already pruned the unprotected superseded chunk of notes.md;
+        # only the chunk backing the verified claim is left as history.
+        self.assertEqual(plan["superseded_chunks"], 1)
+        self.assertEqual(plan["prunable_chunks"], 0)
         result = prune_orphans(self.database, pause_seconds=0)
-        self.assertEqual(result["deleted"]["chunks"], 1)
+        self.assertEqual(result["deleted"]["chunks"], 0)
         self.assertEqual(plan_orphans(self.database)["prunable_chunks"], 0)
         with self.database.connect() as connection:
             self.assertIsNotNone(connection.execute("SELECT 1 FROM claims WHERE id=?", (claim["id"],)).fetchone())

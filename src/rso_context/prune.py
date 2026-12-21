@@ -109,3 +109,45 @@ def prune_orphans(
         "elapsed_seconds": round(time.monotonic() - started, 1),
         "note": "Free pages are reused; run `compact --yes` to shrink the file.",
     }
+
+
+def prune_superseded_for_source(connection, source_id: int) -> dict[str, int]:
+    """Delete unprotected chunks of this source's superseded versions.
+
+    Called by ingest right after a file moves to a new version, so dead
+    history does not pile up between manual ``prune-orphans`` runs. Chunks
+    that back a protected claim (verified, disputed, proposed, or any named
+    validation) are kept. Superseded versions left without chunks are removed
+    so that returning to an earlier content recreates that version cleanly.
+    """
+    ids = [
+        int(row[0])
+        for row in connection.execute(
+            _CANDIDATES.replace("WHERE v.content_hash <> s.current_hash", "WHERE v.content_hash <> s.current_hash AND s.id = ?"),
+            (int(source_id),),
+        )
+    ]
+    counts = {"chunks": 0, "edges": 0, "claim_links": 0, "claims": 0, "versions": 0}
+    if ids:
+        delete_fts_for_chunks(connection, ids)
+        for part in batched(ids, sql_batch_size(connection)):
+            marks = ",".join("?" for _ in part)
+            counts["edges"] += connection.execute(
+                f"DELETE FROM edges WHERE evidence_chunk_id IN ({marks})", part
+            ).rowcount
+            counts["claim_links"] += connection.execute(
+                f"DELETE FROM claim_evidence WHERE chunk_id IN ({marks})", part
+            ).rowcount
+            counts["chunks"] += connection.execute(
+                f"DELETE FROM chunks WHERE id IN ({marks})", part
+            ).rowcount
+        counts["claims"] = connection.execute(
+            "DELETE FROM claims WHERE project_id=(SELECT project_id FROM sources WHERE id=?) "
+            "AND trust_state='observed' "
+            "AND NOT EXISTS (SELECT 1 FROM claim_evidence ce WHERE ce.claim_id=claims.id) "
+            "AND NOT EXISTS (SELECT 1 FROM validations va WHERE va.claim_id=claims.id)",
+            (int(source_id),),
+        ).rowcount
+    # Superseded version rows stay: resume counts them as older takes, and a
+    # file that returns to earlier content re-creates that version's chunks.
+    return counts

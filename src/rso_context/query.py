@@ -12,6 +12,7 @@ from pathlib import Path
 from .config import Limits
 from .db import Database, json_text
 from .identity import resolve_existing_project, source_path_filter, utc_now
+from .ingest import EXTRACTED_MEDIA_TYPES
 from .pointers import PlateCache, file_matches_hash, hydrate_chunk_row
 from .run_budget import consume, set_budget
 from .scope import search_scope
@@ -264,6 +265,50 @@ def _same_topic(left: frozenset[str], right: frozenset[str]) -> bool:
     return shared / min(len(left), len(right)) >= _MIN_TOPIC_OVERLAP
 
 
+AUTHORITY_TOP_NAMES = frozenset({"agents.md", "claude.md", "gemini.md", "readme.md", "readme.rst", "readme.txt", "readme"})
+AUTHORITY_TOP_DIRS = frozenset({"docs", "doc", "decisions", "adr", "adrs", "policy", "policies"})
+AUTHORITY_LOW_DIRS = frozenset({"test", "tests", "testing", "__tests__", "fixture", "fixtures", "__fixtures__",
+                                "testdata", "archive", "archives", "archived"})
+# Multipliers on |bm25| (bm25 is <= 0, smaller is better).
+AUTHORITY_FACTORS = {"top": 1.25, "normal": 1.0, "changelog": 0.85, "low": 0.65}
+_TEST_QUERY = re.compile(r"\b(tests?|testing|fixtures?|testdata)\b", re.IGNORECASE)
+
+
+def path_authority_tier(relative_path: str) -> str:
+    parts = [part.casefold() for part in str(relative_path or "").replace("\\", "/").split("/") if part]
+    if not parts:
+        return "normal"
+    name = parts[-1]
+    dirs = parts[:-1]
+    if any(part in AUTHORITY_LOW_DIRS for part in dirs) or name.startswith("test_") or \
+            re.search(r"(_test|\.test|\.spec)\.[a-z0-9]+$", name):
+        return "low"
+    if name.startswith("changelog") or name.startswith("history.") or name == "news.md":
+        return "changelog"
+    if name in AUTHORITY_TOP_NAMES or name.startswith("adr") and name.endswith(".md") \
+            or "policy" in name or any(part in AUTHORITY_TOP_DIRS for part in dirs):
+        return "top"
+    return "normal"
+
+
+def is_test_or_fixture_path(relative_path: str) -> bool:
+    return path_authority_tier(relative_path) == "low" and not any(
+        part in {"archive", "archives", "archived"}
+        for part in str(relative_path or "").replace("\\", "/").casefold().split("/")[:-1]
+    )
+
+
+def query_mentions_tests(query: str | None) -> bool:
+    return bool(query) and _TEST_QUERY.search(str(query)) is not None
+
+
+def authority_rank(rank: float, relative_path: str) -> float:
+    factor = AUTHORITY_FACTORS[path_authority_tier(relative_path)]
+    value = float(rank)
+    # bm25 is negative when a term is informative; scale so top tiers sort first.
+    return value * factor if value < 0 else value / factor
+
+
 def texts_disagree(texts: list[str], paths: list[str] | None = None) -> bool:
     """True when retrieved spans for one requirement observably conflict.
 
@@ -350,8 +395,9 @@ def _query_one(
                END AS scope_priority,
                fts.text_rank AS text_rank
         FROM (
-            SELECT chunk_id AS fts_chunk_id, bm25(chunk_fts, 1.0, 1.5, 1.0, 0.0, 0.0) AS text_rank
+            SELECT m.chunk_id AS fts_chunk_id, bm25(chunk_fts, 1.0, 1.5, 1.0, 0.0, 0.0) AS text_rank
             FROM chunk_fts
+            JOIN chunk_fts_map m ON m.fts_rowid = chunk_fts.rowid
             WHERE chunk_fts MATCH ?
             ORDER BY text_rank
             LIMIT ?
@@ -369,11 +415,16 @@ def _query_one(
     try:
         rows = connection.execute(
             sql,
-            (project_id, _scoped_match(expression, project_ids), fts_cap, *project_ids, *path_bind, limit),
+            (project_id, _scoped_match(expression, project_ids), fts_cap, *project_ids, *path_bind, fts_cap),
         ).fetchall()
     except sqlite3.OperationalError:
         return []
-    return [dict(row) for row in rows]
+    # Authority-aware rerank: policy docs (AGENTS.md, docs/, ADR, README) above
+    # general files, CHANGELOG lower, tests/fixtures/archives lowest. Stable
+    # within a scope; ties keep the SQL order.
+    ranked = [dict(row) for row in rows]
+    ranked.sort(key=lambda row: (int(row["scope_priority"]), authority_rank(row["text_rank"], row["relative_path"])))
+    return ranked[: max(0, int(limit))]
 
 
 GRAPH_LIKE_NODE_CAP = 500
@@ -675,8 +726,7 @@ def _build_hit(row: dict[str, object], text: str, truncated: bool) -> dict[str, 
         "media_type": row["media_type"],
         "span_kind": (
             "extracted_text_lines"
-            if row["media_type"]
-            == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            if row["media_type"] in EXTRACTED_MEDIA_TYPES
             else "source_lines"
         ),
         "requirements": sorted(row["requirements"]),
@@ -1233,9 +1283,17 @@ def query_context(
                 elif requirement_index not in selected[key]["requirements"]:
                     selected[key]["requirements"].append(requirement_index)
             live_rows = [row for row in rows if not row["stale"]]
-            row_texts = [str(row["text"]) for row in live_rows]
-            row_paths = [str(row["relative_path"]) for row in live_rows]
-            if live_rows and texts_disagree(row_texts, row_paths):
+            conflict_rows = live_rows
+            if not query_mentions_tests(str(leaf.get("text") or "")) and not query_mentions_tests(query):
+                # Test and fixture files often hold deliberately opposite
+                # statements; they do not contradict project policy unless the
+                # request is about tests or fixtures.
+                conflict_rows = [
+                    row for row in live_rows if not is_test_or_fixture_path(str(row["relative_path"]))
+                ]
+            row_texts = [str(row["text"]) for row in conflict_rows]
+            row_paths = [str(row["relative_path"]) for row in conflict_rows]
+            if conflict_rows and texts_disagree(row_texts, row_paths):
                 status = "disagreement"
                 for key in hit_keys:
                     disagreement_keys.add(key)

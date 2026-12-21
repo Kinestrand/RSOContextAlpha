@@ -1,6 +1,22 @@
 # Changelog
 
 
+## Unreleased
+
+- Git identity: Git probes use Popen with a hard timeout that does not wait on stuck pipes, and successful probes are cached per process until .git metadata changes. When a folder has .git but Git cannot answer (timeout, dubious ownership), RSO reuses the identity already registered for that folder or raises a clear error, instead of silently registering a duplicate directory project.
+- Sensitive names: docs and source files such as auth-policy.md, token_budget.py or tokens.css are no longer dropped just for containing "auth" or "token". .env*, key/cert files (.key, .pem, .p12, .pfx, .jks), credentials/secrets/password files, token.json, auth.json and access/refresh token files stay excluded, and the content check still applies.
+- Lean ingest: default ingest no longer writes graph nodes/edges (per-chunk contains edges, topics, code symbols; symbols belong to Graft). Claims are still stored. ingest --with-graph restores the graph.
+- Auto-prune: when a file moves to a new version, ingest deletes unprotected chunks of its superseded versions. Chunks backing verified, disputed, proposed or named-validated claims are kept, and superseded version rows stay so resume still counts older takes.
+- Contentless FTS: new ledgers use contentless FTS5 (content='', contentless_delete=1) on SQLite 3.43+, so chunk_fts no longer stores a second copy of the text. Existing ledgers keep their content-storing index.
+- Claims: observed claims are extracted only from documentation and policy files (.md, .rst, .txt, .docx, .pdf, AGENTS.md, README*, docs/), not from source code, JSON or test files.
+- Ranking: BM25 results are reranked by path authority (AGENTS.md, docs/, ADR, policy, README first; CHANGELOG lower; tests, fixtures and archives last). Test and fixture files no longer create disagreements unless the request mentions tests or fixtures.
+- Admin triage: rso-context admin serves /triage on localhost with proposed and unvalidated claims and one-click Verify / Dispute / Supersede. Writes need the per-process CSRF token, a loopback Host and a validator name, and record a named validation.
+- MCP: new rso_propose tool files a proposed claim (never verified) for a registered project.
+- record-decision: rso-context record-decision --path <workspace> --title ... --decision ... --author ... [--source ...] [--ingest] writes docs/decisions/YYYY-MM-DD-<slug>.md.
+- PDF: tracked .pdf files are indexed when pdftotext (poppler-utils) or pypdf is available, with span_kind extracted_text_lines; otherwise they are skipped.
+- inbox and pending without --path summarize all registered projects. doctor reports warnings for orphan chunks over 30%, duplicate project groups, ledgers over 1 GB with prunable data, and content-storing FTS.
+- Fixed the ResourceWarning about an unclosed database in test_platform_boundaries.py.
+
 ## 0.11.0
 
 Leaner packets, cheaper writes, better recall per byte.

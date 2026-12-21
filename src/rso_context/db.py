@@ -13,6 +13,10 @@ SCHEMA_VERSION = 7
 # revision migration never breaks MCP servers that are already running.
 # Revision 8: porter-stemmed FTS with a prefix index.
 SCHEMA_REVISION = 8
+# Revision 9 (optional, new ledgers only): contentless chunk_fts so the FTS
+# index no longer stores a second copy of every chunk's text. Existing ledgers
+# keep their content-storing table; older 0.10/0.11 code reads chunk_fts.text.
+FTS_CONTENTLESS_REVISION = 9
 
 
 class SchemaVersionError(ValueError):
@@ -40,6 +44,31 @@ CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(
     prefix='4'
 );
 """
+
+FTS_CONTENTLESS_SQL = """
+CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(
+    text,
+    heading,
+    path,
+    project_id,
+    chunk_id UNINDEXED,
+    content='',
+    contentless_delete=1,
+    tokenize='porter unicode61 remove_diacritics 2',
+    prefix='4'
+);
+"""
+
+
+def contentless_fts_supported() -> bool:
+    """contentless_delete=1 needs SQLite 3.43 or newer."""
+    return sqlite3.sqlite_version_info >= (3, 43, 0)
+
+
+def chunk_fts_is_contentless(connection: sqlite3.Connection) -> bool:
+    sql = _chunk_fts_sql(connection) or ""
+    compact = "".join(sql.split()).lower()
+    return "content=''" in compact or 'content=""' in compact
 
 SCHEMA_SQL = r"""
 CREATE TABLE IF NOT EXISTS meta (
@@ -378,10 +407,16 @@ def _migrate_v7(connection: sqlite3.Connection) -> None:
     connection.executescript(V7_SQL)
     mapped = connection.execute("SELECT 1 FROM chunk_fts_map LIMIT 1").fetchone()
     if mapped is None:
-        connection.execute(
-            "INSERT OR IGNORE INTO chunk_fts_map(chunk_id, fts_rowid) "
-            "SELECT chunk_id, rowid FROM chunk_fts WHERE chunk_id IS NOT NULL"
-        )
+        if chunk_fts_is_contentless(connection):
+            connection.execute(
+                "INSERT OR IGNORE INTO chunk_fts_map(chunk_id, fts_rowid) "
+                "SELECT rowid, rowid FROM chunk_fts WHERE EXISTS (SELECT 1 FROM chunks c WHERE c.id = chunk_fts.rowid)"
+            )
+        else:
+            connection.execute(
+                "INSERT OR IGNORE INTO chunk_fts_map(chunk_id, fts_rowid) "
+                "SELECT chunk_id, rowid FROM chunk_fts WHERE chunk_id IS NOT NULL"
+            )
     connection.execute("ANALYZE")
 
 
@@ -481,13 +516,23 @@ def insert_fts(
     project_id: str,
     chunk_id: int,
 ) -> None:
-    cursor = connection.execute(
-        "INSERT INTO chunk_fts(text,heading,path,project_id,chunk_id) VALUES(?,?,?,?,?)",
-        (text, heading, path, project_id, chunk_id),
-    )
+    if chunk_fts_is_contentless(connection):
+        # Contentless rows cannot return their UNINDEXED chunk_id, so use the
+        # chunk id as the FTS rowid; the map can then be rebuilt from rowids.
+        cursor = connection.execute(
+            "INSERT INTO chunk_fts(rowid,text,heading,path,project_id,chunk_id) VALUES(?,?,?,?,?,?)",
+            (int(chunk_id), text, heading, path, project_id, chunk_id),
+        )
+        fts_rowid = int(chunk_id)
+    else:
+        cursor = connection.execute(
+            "INSERT INTO chunk_fts(text,heading,path,project_id,chunk_id) VALUES(?,?,?,?,?)",
+            (text, heading, path, project_id, chunk_id),
+        )
+        fts_rowid = int(cursor.lastrowid)
     connection.execute(
         "INSERT OR IGNORE INTO chunk_fts_map(chunk_id, fts_rowid) VALUES(?,?)",
-        (int(chunk_id), int(cursor.lastrowid)),
+        (int(chunk_id), fts_rowid),
     )
 
 
@@ -557,6 +602,13 @@ class Database:
             ).fetchone()
             if has_meta is None:
                 connection.executescript(SCHEMA_SQL)
+                if contentless_fts_supported():
+                    connection.execute("DROP TABLE IF EXISTS chunk_fts")
+                    connection.executescript(FTS_CONTENTLESS_SQL)
+                    connection.execute(
+                        "INSERT OR IGNORE INTO meta(key, value) VALUES('schema_revision', ?)",
+                        (str(FTS_CONTENTLESS_REVISION),),
+                    )
                 connection.executescript(V7_SQL)
                 ensure_reference_indexes(connection)
                 _write_schema_version(connection, SCHEMA_VERSION)
