@@ -400,7 +400,7 @@ class DecisionTests(Base):
             author="Paul", source="Relay #7543", day="2026-12-21",
         )
         target = self.ws / "docs" / "decisions" / "2026-12-21-keep-graft-separate.md"
-        self.assertEqual(Path(result["path"]), target)
+        self.assertEqual(Path(result["path"]).resolve(), target.resolve())
         text = target.read_text(encoding="utf-8")
         self.assertIn("- Author: Paul", text)
         self.assertIn("- Source: Relay #7543", text)
