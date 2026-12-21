@@ -121,8 +121,8 @@ def runtime_status() -> dict[str, object]:
 def install_runtime(directory: Path | None = None) -> dict[str, object]:
     """Create or refresh the isolated venv and pin the official MCP SDK there."""
     req = requirements_path()
-    if not req.is_file():
-        raise FileNotFoundError(f"Missing {REQUIREMENTS_NAME} next to the program")
+    # A pip-installed wheel has no requirements file beside it; pin the SDK directly.
+    pin = ["-r", str(req)] if req.is_file() else [SDK_REQUIREMENT]
     root = directory or runtime_dir()
     config = root / "pyvenv.cfg"
     if config.is_file():
@@ -145,8 +145,7 @@ def install_runtime(directory: Path | None = None) -> dict[str, object]:
             "install",
             "--disable-pip-version-check",
             "--upgrade",
-            "-r",
-            str(req),
+            *pin,
         ],
         capture_output=True,
         text=True,

@@ -18,7 +18,7 @@ It borrows the habit from film pipelines, where an approval belongs to one versi
 
 There are no model calls, no embeddings and no cloud. The core CLI uses only the Python standard library plus SQLite FTS5. An optional stdio MCP adapter exposes the same functions to any MCP client.
 
-Try it in two minutes: the README has a demo project and a script that registers, ingests, queries, validates, edits and re-ingests, using a throwaway ledger. It needs Python 3.11+ and Git.
+Install with `pip install rso-context`. To try it in two minutes, the README has a demo project and a script that registers, ingests, queries, validates, edits and re-ingests, using a throwaway ledger. It needs Python 3.11+ and Git.
 
 It is an alpha. I make no claim that it improves agent accuracy; no benchmark numbers are published.
 

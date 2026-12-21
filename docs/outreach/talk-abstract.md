@@ -8,7 +8,7 @@ Approved on v012: borrowing film pipeline provenance for AI agent memory
 
 ## Abstract
 
-Visual effects teams never say a shot is approved. They say v012 is approved, and v013 starts over. AI agents that read project notes have no such habit: a stale line and a signed-off decision look the same. This talk shows a small local tool, RSO Context, that applies the film pipeline rule to agent context. Every answer points at source lines with a content hash, and each claim is marked observed until a named person or check validates that exact sentence. Edit the file and the approval does not follow. The session runs a live demo on a made-up short film, covers the design (SQLite, no model calls, no embeddings, optional MCP adapter), and states plainly what the tool does not do, including that no performance gain is claimed.
+Visual effects teams never say a shot is approved. They say v012 is approved, and v013 starts over. AI agents that read project notes have no such habit: a stale line and a signed-off decision look the same. This talk shows a small local tool, RSO Context, that applies the film pipeline rule to agent context. Every answer points at source lines with a content hash, and each claim is marked observed until a named person or check validates that exact sentence. Edit the file and the approval does not follow. The session runs a live demo on a made-up short film, covers the design (SQLite, no model calls, no embeddings, optional MCP adapter, `pip install rso-context`), and states plainly what the tool does not do, including that no performance gain is claimed.
 
 ## Three takeaways
 

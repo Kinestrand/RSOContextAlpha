@@ -47,7 +47,7 @@ Other tools sit in nearby territory with different aims. Mem0 uses an LLM to ext
 
 ## Try it
 
-It is Apache-2.0 and needs Python 3.11+ and Git. The README has a two-minute demo that uses a throwaway ledger, plus an optional MCP adapter (`rso-context mcp`) for agents.
+Install it with `pip install rso-context`. It is Apache-2.0 and needs Python 3.11+ and Git. The README has a two-minute demo that uses a throwaway ledger, plus an optional MCP adapter (`rso-context mcp`) for agents.
 
 https://github.com/Kinestrand/RSOContextAlpha
 

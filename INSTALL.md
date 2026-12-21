@@ -7,6 +7,7 @@ Extract the release ZIP before installing. The installer copies only files liste
 
 ## Contents
 
+- [Install with pip](#install-with-pip)
 - [Requirements](#requirements)
 - [Windows](#windows)
 - [Linux](#linux)
@@ -17,6 +18,22 @@ Extract the release ZIP before installing. The installer copies only files liste
 - [Register permitted projects](#register-permitted-projects)
 - [Agent adapter](#agent-adapter)
 - [Upgrade and removal](#upgrade-and-removal)
+
+## Install with pip
+
+```sh
+python3 -m pip install rso-context          # CLI only, no dependencies
+python3 -m pip install "rso-context[mcp]"   # adds the MCP SDK (mcp==2.2.0)
+rso-context --version
+rso-context doctor
+```
+
+`pipx install rso-context` installs it in its own environment. With the
+`[mcp]` extra, `rso-context mcp` uses the SDK installed next to RSO, and
+`rso-context mcp --install-runtime` isn't needed. Install the extra before running `rso-context mcp --setup`: the host entry it writes runs the same Python that pip used, so that Python must have the SDK. Upgrade with
+`python3 -m pip install --upgrade rso-context`. The ZIP and `install.py` route
+below still works and doesn't need pip. The PyPI package is new; check that
+`rso-context --version` reports the version you expect.
 
 ## Requirements
 

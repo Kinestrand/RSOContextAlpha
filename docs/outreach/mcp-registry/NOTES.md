@@ -1,43 +1,54 @@
 # MCP Registry submission notes (draft, nothing submitted)
 
-## Blocker
+The registry stores metadata only, so the PyPI package must be live before
+submitting. `server.json` in this folder points at the PyPI package
+`rso-context`. The registry checks ownership by looking for this line in the
+package's PyPI description, which is the README:
 
-The registry stores metadata only. It does not host code. The package named in server.json must already exist on a supported registry. RSO Context ships a release ZIP and a git checkout today, and neither can be listed. Until RSO publishes a PyPI package or an .mcpb bundle, there is nothing to register.
-
-Two other items need Paul's confirmation before anything is published:
-
-- Namespace. The name must be io.github.<GitHub login>/<name>. server.json assumes io.github.Kinestrand/rso-context. Use the exact login or org that authenticates with mcp-publisher.
-- Package name. "rso-context" is a placeholder. [Unverified] that the name is free on PyPI. The current Python package layout has not been checked for PyPI packaging in this draft.
-
-## Option A: PyPI
-
-1. Check that the name "rso-context" is available on PyPI. Pick another name if it is taken, and update both server.json and the package metadata.
-2. Build and publish the package to PyPI. The package must expose the `rso-context mcp` entry point. The MCP adapter pins mcp==2.2.0 in an isolated venv today, so confirm how a pip install handles that.
-3. Add this line to the PyPI README (the long description), so the registry can verify ownership: `mcp-name: io.github.Kinestrand/rso-context`
-4. Install the publisher CLI: `mcp-publisher` (see the registry's quickstart for the current install command).
-5. From the folder holding server.json: `mcp-publisher login github`
-6. `mcp-publisher validate`
-7. `mcp-publisher publish`
-
-The description field must stay at 100 characters or fewer. The one in server.json is under that limit.
-
-## Option B: .mcpb bundle
-
-Use this if a PyPI package is not wanted. Replace the packages entry with an mcpb package:
-
-```json
-{
-  "registryType": "mcpb",
-  "identifier": "https://github.com/Kinestrand/RSOContextAlpha/releases/download/v0.11.0/rso-context-0.11.0.mcpb",
-  "fileSha256": "<sha256 of the .mcpb file>",
-  "transport": { "type": "stdio" }
-}
+```
+<!-- mcp-name: io.github.Kinestrand/rso-context -->
 ```
 
-Requirements, as researched on 2026-11-29: the bundle is attached to a GitHub release, the URL contains "mcp", and fileSha256 matches the file. [Unverified] that an .mcpb bundle can carry the isolated-venv setup RSO's adapter needs; test before committing to this route. The filename above is a placeholder.
+The README carries that line from the pypi-packaging branch onward.
 
-Then follow steps 4 to 7 from Option A (the mcp-name README line applies to PyPI only).
+## Before submitting
 
-## After listing
+- The PyPI name `rso-context` was free on 2026-11-29 (the PyPI JSON API returned
+  404). It is only reserved once the first upload succeeds.
+- The registry name must be `io.github.<login>/<name>`, where `<login>` is the
+  GitHub account or organization that signs in to `mcp-publisher`. This draft
+  assumes `Kinestrand`. Change both `server.json` and the README line if Paul
+  signs in as a different account.
+- Set `version` in `server.json` (top level and in `packages`) to the version
+  actually on PyPI. It says `0.11.0` now; the first PyPI release will probably
+  be `0.11.1`.
 
-Registry listing is a prerequisite for nothing else here, but the awesome-mcp-servers PR also asks for a Glama listing. See ../awesome-lists.md.
+## Submit (Paul)
+
+1. Confirm the package page exists: https://pypi.org/project/rso-context/ and
+   that its description shows the README (the `mcp-name` comment is hidden
+   when rendered; check the raw description or the sdist README).
+2. Install the publisher CLI from the registry's release page or with
+   `brew install mcp-publisher`. Instructions:
+   https://github.com/modelcontextprotocol/registry/blob/main/docs/modelcontextprotocol-io/quickstart.mdx
+3. From this folder:
+
+   ```sh
+   mcp-publisher login github
+   mcp-publisher validate
+   mcp-publisher publish
+   ```
+
+   `login github` opens a device-code sign-in in the browser.
+4. Verify the listing:
+   `curl "https://registry.modelcontextprotocol.io/v0/servers?search=io.github.Kinestrand/rso-context"`
+   should return the entry. [Unverified] that this exact search URL is current;
+   the registry docs list the API.
+
+## Notes
+
+- The description must be 100 characters or fewer; the one in `server.json` is.
+- Schema: `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`,
+  the latest dated release in the registry changelog on 2026-11-29.
+- An `.mcpb` bundle is the other supported route for a project without a
+  package registry. It isn't needed once PyPI is live.

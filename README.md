@@ -1,5 +1,7 @@
 # RSO Context Alpha 0.11.0
 
+<!-- mcp-name: io.github.Kinestrand/rso-context -->
+
 [Download 0.11.0](https://github.com/Kinestrand/RSOContextAlpha/releases/tag/v0.11.0) ·
 [Quick-start](QUICKSTART.md) · [Installation](INSTALL.md) ·
 [Manual](MANUAL.md) · [Changes](CHANGELOG.md) · [Verification](VERIFICATION.md)
@@ -21,14 +23,15 @@ The files remain the source of truth. RSO doesn't learn from chat, call a model,
 
 ## Try it in two minutes
 
-You need Python 3.11+ and Git. The first line clones and installs; the rest
-register, ingest, query and validate a small bundled sample project
+You need Python 3.11+ and Git. The first line installs RSO from PyPI (`pipx
+install rso-context` works too). The clone fetches only the sample project.
+The rest register, ingest, query and validate that bundled sample project
 ([examples/demo-project](https://github.com/Kinestrand/RSOContextAlpha/tree/main/examples/demo-project)) using a throwaway copy and a
 throwaway ledger, so nothing touches your real index.
 
 ```sh
-git clone https://github.com/Kinestrand/RSOContextAlpha.git && cd RSOContextAlpha && python3 -B install.py
-export PATH="$HOME/.local/bin:$PATH"
+python3 -m pip install rso-context
+git clone --depth 1 https://github.com/Kinestrand/RSOContextAlpha.git && cd RSOContextAlpha
 export RSO_CONTEXT_HOME="$(mktemp -d)"
 DEMO="$(mktemp -d)/demo-project" && cp -R examples/demo-project "$DEMO"
 rso-context register --agent demo-agent --path "$DEMO"
@@ -41,8 +44,8 @@ rso-context query "What frame rate is the final delivery?" --agent demo-agent --
 On Windows PowerShell:
 
 ```powershell
-git clone https://github.com/Kinestrand/RSOContextAlpha.git; cd RSOContextAlpha; python -B install.py
-$env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+python -m pip install rso-context
+git clone --depth 1 https://github.com/Kinestrand/RSOContextAlpha.git; cd RSOContextAlpha
 $env:RSO_CONTEXT_HOME = Join-Path ([IO.Path]::GetTempPath()) "rso-ledger-$(New-Guid)"
 $demo = Join-Path ([IO.Path]::GetTempPath()) "rso-demo-$(New-Guid)"; Copy-Item -Recurse examples\demo-project $demo
 rso-context register --agent demo-agent --path $demo
@@ -72,6 +75,11 @@ After `record-validation`, the same query shows the 24 fps claim as
 ```
 
 Output trimmed; ids and hashes differ on every run.
+
+For the MCP adapter, install the extra: `python3 -m pip install "rso-context[mcp]"`.
+Without pip, install from the clone or the release ZIP instead: run
+`python3 -B install.py` and put `~/.local/bin` on PATH (Windows:
+`%USERPROFILE%\.local\bin`). [INSTALL.md](INSTALL.md) covers both.
 [`scripts/demo.sh`](https://github.com/Kinestrand/RSOContextAlpha/blob/main/scripts/demo.sh) and [`scripts/demo.ps1`](https://github.com/Kinestrand/RSOContextAlpha/blob/main/scripts/demo.ps1)
 run the same steps, then change the decision to 25 fps and re-ingest. The new
 sentence comes back `observed`: an approval belongs to the sentence that was
