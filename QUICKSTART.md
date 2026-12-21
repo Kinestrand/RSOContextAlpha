@@ -28,8 +28,7 @@ The packaged ZIP is tied to version 0.11.0. For development, **Code > Download Z
 on the repository downloads the current branch instead; it also contains the
 installer, but can include changes newer than a tagged release.
 
-If GitHub shows 404, sign in with an account that has access. While the repository
-is private, its owner must grant access before you can download it.
+If GitHub shows 404, check the repository address.
 
 GitHub also documents the [Code > Download ZIP steps](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives).
 
@@ -192,7 +191,7 @@ is set again. You can change the question inside the quotation marks.
 
 | What you see | What to do |
 | --- | --- |
-| GitHub shows 404 | Check the repository address and sign in with an account granted access if it is private. |
+| GitHub shows 404 | Check the repository address. |
 | Python is not recognized, opens the Store, or reports an older version | Complete Python setup in step 3, reopen PowerShell, and check `python --version`. The installed RSO launcher needs the `python` command to work. |
 | Git is not recognized | Install Git with command-line access enabled, then reopen PowerShell. |
 | Python cannot open `install.py` | Open the extracted folder that actually contains `install.py`, then launch PowerShell from its address bar. |

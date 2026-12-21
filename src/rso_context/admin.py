@@ -187,6 +187,17 @@ def build_admin_html(database: Database, project_id: str | None = None) -> str:
     return "\n".join(parts)
 
 
+def _host_allowed(header: str | None, bound_port: int) -> bool:
+    """Accept only a loopback Host that names this server's port; blocks DNS rebinding."""
+    raw = (header or "").strip()
+    if raw.startswith("["):
+        host, _, rest = raw.partition("]")
+        host, port = host + "]", rest.lstrip(":")
+    else:
+        host, _, port = raw.partition(":")
+    return host in ("127.0.0.1", "localhost", "[::1]") and port in ("", str(bound_port))
+
+
 class AdminHandler(BaseHTTPRequestHandler):
     database: Database
     csrf_token: str = ""
@@ -195,7 +206,9 @@ class AdminHandler(BaseHTTPRequestHandler):
     def _guard_local(self) -> bool:
         """Reject requests whose Host header is not a loopback name (DNS rebinding)."""
         client = self.client_address[0] if self.client_address else ""
-        if client not in ("127.0.0.1", "::1") or not _host_is_local(self.headers.get("Host")):
+        host = self.headers.get("Host")
+        if (client not in ("127.0.0.1", "::1") or not _host_is_local(host)
+                or not _host_allowed(host, self.server.server_port)):
             self.send_error(403, "Admin is localhost only")
             return False
         return True

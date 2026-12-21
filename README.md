@@ -19,12 +19,69 @@ For example, a project file might say, "Decision: export the preview at 24 fps."
 
 The files remain the source of truth. RSO doesn't learn from chat, call a model, use embeddings, or change model weights. It uses Python and local SQLite full-text search. Its command-line interface returns JSON; the optional browser viewer runs on localhost. An optional local stdio MCP adapter (`rso-context mcp`) uses the same CLI functions and ledger. It pins `mcp==2.2.0` in an isolated runtime and is not required for ordinary CLI use. See [INSTALL.md](INSTALL.md#optional-mcp-adapter).
 
+## Try it in two minutes
+
+You need Python 3.11+ and Git. The first line clones and installs; the rest
+register, ingest, query and validate a small bundled sample project
+([examples/demo-project](https://github.com/Kinestrand/RSOContextAlpha/tree/main/examples/demo-project)) using a throwaway copy and a
+throwaway ledger, so nothing touches your real index.
+
+```sh
+git clone https://github.com/Kinestrand/RSOContextAlpha.git && cd RSOContextAlpha && python3 -B install.py
+export PATH="$HOME/.local/bin:$PATH"
+export RSO_CONTEXT_HOME="$(mktemp -d)"
+DEMO="$(mktemp -d)/demo-project" && cp -R examples/demo-project "$DEMO"
+rso-context register --agent demo-agent --path "$DEMO"
+rso-context ingest --agent demo-agent --path "$DEMO"
+rso-context query "What frame rate is the final delivery?" --agent demo-agent --path "$DEMO"
+rso-context record-validation --text "Decision: deliver the final film at 24 fps." --path "$DEMO" --agent demo-agent --validator producer --result verified
+rso-context query "What frame rate is the final delivery?" --agent demo-agent --path "$DEMO"
+```
+
+On Windows PowerShell:
+
+```powershell
+git clone https://github.com/Kinestrand/RSOContextAlpha.git; cd RSOContextAlpha; python -B install.py
+$env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+$env:RSO_CONTEXT_HOME = Join-Path ([IO.Path]::GetTempPath()) "rso-ledger-$(New-Guid)"
+$demo = Join-Path ([IO.Path]::GetTempPath()) "rso-demo-$(New-Guid)"; Copy-Item -Recurse examples\demo-project $demo
+rso-context register --agent demo-agent --path $demo
+rso-context ingest --agent demo-agent --path $demo
+rso-context query "What frame rate is the final delivery?" --agent demo-agent --path $demo
+rso-context record-validation --text "Decision: deliver the final film at 24 fps." --path $demo --agent demo-agent --validator producer --result verified
+rso-context query "What frame rate is the final delivery?" --agent demo-agent --path $demo
+```
+
+Each command prints JSON. The first query returns the decision with its file,
+line range and hash, marked `observed`:
+
+```json
+"claims": [
+  {"display_text": "Decision: render final frames with Cycles.", "trust_state": "observed"},
+  {"display_text": "Decision: deliver the final film at 24 fps.", "trust_state": "observed"},
+  {"display_text": "Decision: the delivery resolution is 1920x1080.", "trust_state": "observed"}
+],
+"evidence": [{"relative_path": "DECISIONS.md", "line_start": 1, "line_end": 14, "stale": false, "...": "..."}]
+```
+
+After `record-validation`, the same query shows the 24 fps claim as
+`verified`, with the validator attached:
+
+```json
+"validations": [{"result": "verified", "validator": "producer", "...": "..."}]
+```
+
+Output trimmed; ids and hashes differ on every run.
+[`scripts/demo.sh`](https://github.com/Kinestrand/RSOContextAlpha/blob/main/scripts/demo.sh) and [`scripts/demo.ps1`](https://github.com/Kinestrand/RSOContextAlpha/blob/main/scripts/demo.ps1)
+run the same steps, then change the decision to 25 fps and re-ingest. The new
+sentence comes back `observed`: an approval belongs to the sentence that was
+approved, and an edit doesn't inherit it.
+
 ## Start here
 
 Download **RSOContextAlpha-0.11.0.zip** from the
 [0.11.0 release](https://github.com/Kinestrand/RSOContextAlpha/releases/tag/v0.11.0) and
-extract it. The release page includes a SHA-256 checksum. GitHub access is
-required while the repository is private. A release ZIP is tied to a version;
+extract it. The release page includes a SHA-256 checksum. A release ZIP is tied to a version;
 **Code > Download ZIP** downloads the selected branch's current source instead.
 
 **New to GitHub or command-line tools? Follow the [beginner quick-start](QUICKSTART.md).**
@@ -57,6 +114,35 @@ MCP access and searchable context are separate. Reaching a folder through MCP do
 | Separate suggestions from approval | Use `propose`; reserve validation for a named, authorized decision |
 | Integrate through MCP | Run `rso-context mcp --setup --client all`, then call `rso_query` with the project folder; no startup call (`rso_use` only for a never-ingested folder) |
 | Inspect the ledger locally | Run the optional read-only localhost viewer with `admin` |
+
+## How RSO differs from agent memory tools
+
+RSO is narrower than the tools below. It doesn't write memories, summarize, or
+answer questions; it points agents at source lines and records who approved
+what. The others do more, and the table covers only these six properties.
+Each entry was checked against the linked docs on November 29, 2026.
+
+| | RSO | Markdown memory files (CLAUDE.md, AGENTS.md) | Cognee | Mem0 | Letta |
+| --- | --- | --- | --- | --- | --- |
+| Stores and retrieves without calling a model | Yes | Yes, they are plain files [1] | Ingest and retrieval yes; answers need a model [3] | No, adding memories calls a model [5] | No, agents write memory through the model; blocks can also be edited through the API [7] |
+| Runs on one machine with no cloud service | Yes | Yes | Yes with local models; uses OpenAI when a key is set [4] | Self-hosted option; defaults to OpenAI models [5] | Self-hosted server available [8] |
+| Source files stay the source of truth | Yes, the ledger stores pointers and hashes | Yes | No, keeps its own relational, vector and graph stores [4] | No, stores extracted memories [5] | No, memory blocks live in its database [7] |
+| Named validation before a claim counts as verified | Yes | No [2] | None documented | None documented | None documented |
+| Embeddings | None (SQLite full-text search) | None | Yes, by default [4] | Yes, by default [5] | [Unverified] |
+| License | Apache-2.0 | Not applicable | Apache-2.0 [3] | Apache-2.0 [6] | Apache-2.0 [8] |
+
+Sources:
+[1] [Claude Code memory docs](https://code.claude.com/docs/en/memory) ·
+[2] [agents.md](https://agents.md) ·
+[3] [Cognee repository](https://github.com/topoteretes/cognee) ·
+[4] [Cognee overview](https://docs.cognee.ai/core-concepts/overview) ·
+[5] [Mem0 repository](https://github.com/mem0ai/mem0) ·
+[6] [Mem0 license](https://github.com/mem0ai/mem0/blob/main/LICENSE) ·
+[7] [Letta memory guide](https://docs.letta.com/guides/agents/memory) ·
+[8] [Letta repository](https://github.com/letta-ai/letta)
+
+"None documented" means the linked docs describe no review or approval state;
+it doesn't rule out one elsewhere. Corrections are welcome as issues.
 
 ## What's new in 0.11.0
 

@@ -1,0 +1,6 @@
+# Export settings for the Harbor Lights sample project
+[delivery]
+fps = 24
+resolution = "1920x1080"
+color_space = "ACEScg"
+audio_sample_rate_hz = 48000
